@@ -1,7 +1,7 @@
 # Jnator
 
 <p align="center">
-  <img src="docs/jnator.png" alt="Jnator" width="220">
+  <img src="docs/jnator.png" alt="Jnator" width="1024">
 </p>
 
 **Discover. Inspect. Replay. Export. 100% local.**
