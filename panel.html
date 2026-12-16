@@ -169,10 +169,24 @@
     .main { display: flex; flex: 1; overflow: hidden; }
 
     /* ─── Endpoint List ────────────────────────────────────── */
-    .endpoint-list {
-      width: 420px; min-width: 300px; border-right: 1px solid var(--border);
-      overflow-y: auto; flex-shrink: 0;
+    .endpoint-list { width: 420px; overflow-y: auto; flex-shrink: 0; }
+    .main.list-collapsed .endpoint-list { display: none; }
+
+    /* Splitter between the endpoint list and the details: drag to resize, button to collapse */
+    .splitter {
+      position: relative; width: 6px; flex-shrink: 0; cursor: col-resize; user-select: none;
+      border-left: 1px solid var(--border); background: transparent; transition: background 0.12s;
     }
+    .splitter:hover, .splitter:focus-visible, .splitter.dragging { background: var(--accent-glow); outline: none; }
+    .main.list-collapsed .splitter { cursor: default; }
+    .main.list-collapsed .splitter-toggle { left: 0; transform: translateY(-50%); }
+    .splitter-toggle {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 2;
+      width: 14px; height: 40px; padding: 0; border: 1px solid var(--border); border-radius: 4px;
+      background: var(--bg-card); color: var(--text-muted); font-size: 8px; cursor: pointer;
+    }
+    .splitter-toggle:hover { color: var(--accent); border-color: var(--accent); }
+    body.resizing { cursor: col-resize; user-select: none; }
     .server-group { border-bottom: 1px solid var(--border); }
     .server-header {
       padding: 6px 12px; font-size: 10px; font-weight: 600; text-transform: uppercase;
@@ -677,6 +691,10 @@
   <!-- Main content -->
   <div class="main">
     <div class="endpoint-list" id="endpointList"></div>
+    <div class="splitter" id="listSplitter" role="separator" aria-orientation="vertical" aria-controls="endpointList"
+      aria-label="Resize the endpoint list" tabindex="0" title="Drag to resize, double-click to collapse">
+      <button class="splitter-toggle" id="listToggle" title="Collapse the endpoint list" aria-expanded="true">◀</button>
+    </div>
     <div class="detail-panel" id="detailPanel">
       <div class="detail-empty">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">

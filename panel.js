@@ -272,6 +272,83 @@ const $statusDot = $("statusDot");
 const $statusText = $("statusText");
 const $hiddenBar = $("hiddenServersBar");
 
+// ═══════════════════════════════════════════════════════════════════
+// Layout: resizable, collapsible endpoint list
+// ═══════════════════════════════════════════════════════════════════
+// Drag the splitter (or use ←/→ when it has focus) to share the width
+// between the list and the details; the button or a double-click collapses
+// the list. Like all panel state, the layout is not saved.
+
+const $main = document.querySelector(".main");
+const $splitter = $("listSplitter");
+const $listToggle = $("listToggle");
+const LIST_MIN_WIDTH = 180;
+const DETAIL_MIN_WIDTH = 320;
+const RESIZE_STEP = 20;
+
+function setListWidth(px) {
+  const max = Math.max(LIST_MIN_WIDTH, $main.clientWidth - $splitter.offsetWidth - DETAIL_MIN_WIDTH);
+  const width = Math.round(Math.min(Math.max(px, LIST_MIN_WIDTH), max));
+  $list.style.width = `${width}px`;
+  $splitter.setAttribute("aria-valuenow", String(width));
+}
+
+function setListCollapsed(collapsed) {
+  $main.classList.toggle("list-collapsed", collapsed);
+  $listToggle.textContent = collapsed ? "▶" : "◀";
+  $listToggle.title = collapsed ? "Show the endpoint list" : "Collapse the endpoint list";
+  $listToggle.setAttribute("aria-expanded", String(!collapsed));
+}
+
+const isListCollapsed = () => $main.classList.contains("list-collapsed");
+
+$listToggle.addEventListener("click", () => setListCollapsed(!isListCollapsed()));
+$listToggle.addEventListener("pointerdown", (e) => e.stopPropagation()); // a click, not a drag
+// No text selection from double-clicking or dragging the splitter
+$splitter.addEventListener("mousedown", (e) => e.preventDefault());
+$splitter.addEventListener("dblclick", (e) => {
+  if (e.target !== $listToggle) setListCollapsed(!isListCollapsed());
+});
+
+$splitter.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || isListCollapsed()) return;
+  e.preventDefault();
+  const startX = e.clientX;
+  const startWidth = $list.offsetWidth;
+  $splitter.setPointerCapture(e.pointerId);
+  $splitter.classList.add("dragging");
+  document.body.classList.add("resizing");
+
+  const onMove = (ev) => setListWidth(startWidth + ev.clientX - startX);
+  const onEnd = () => {
+    $splitter.removeEventListener("pointermove", onMove);
+    $splitter.removeEventListener("pointerup", onEnd);
+    $splitter.removeEventListener("pointercancel", onEnd);
+    $splitter.classList.remove("dragging");
+    document.body.classList.remove("resizing");
+  };
+  $splitter.addEventListener("pointermove", onMove);
+  $splitter.addEventListener("pointerup", onEnd);
+  $splitter.addEventListener("pointercancel", onEnd);
+});
+
+$splitter.addEventListener("keydown", (e) => {
+  if (e.target !== $splitter) return;
+  if (e.key === "Enter") {
+    setListCollapsed(!isListCollapsed());
+  } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !isListCollapsed()) {
+    setListWidth($list.offsetWidth + (e.key === "ArrowRight" ? RESIZE_STEP : -RESIZE_STEP));
+  } else {
+    return;
+  }
+  e.preventDefault();
+});
+
+// Keep the details at least DETAIL_MIN_WIDTH wide when DevTools gets narrower
+window.addEventListener("resize", () => {
+  if (!isListCollapsed()) setListWidth($list.offsetWidth);
+});
+
 // Composer
 const $overlay = $("composerOverlay");
 const $composerMethod = $("composerMethod");

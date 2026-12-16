@@ -30,6 +30,7 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - Request/response inspector
 - Response body search
 - Copy button for request/response bodies and schemas
+- Resizable, collapsible endpoint list: drag the divider (or focus it and use ←/→), click its button or double-click it to collapse
 - Request log per endpoint
 - Selective export (API description and masked examples)
 - Edit and resend from the inspected page context
