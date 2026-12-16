@@ -175,7 +175,7 @@ Marks are listed in the inspector under the body, persist in `chrome.storage.loc
 - **API calls, pages and redirects.** JSON and other API responses, page navigations (including login pages and form posts) and redirects are captured. Scripts, styles, images, fonts and HTML fragments are skipped.
 - **Earlier requests from the Network panel.** When the panel loads, Jnator imports the requests DevTools already recorded since it was opened (`chrome.devtools.network.getHAR()`). Requests made before DevTools opened are missing: open DevTools first, then reload the page or sign in.
 - **Lost when DevTools closes.** Captured endpoints and responses live in memory only; export before you close DevTools.
-- **Settings are kept.** Sensitive field marks, the **+ originals** choice, the search text, the method filters and hidden domains are saved in `chrome.storage.local` and restored when the panel opens. **Clear** removes captured data only. Hidden domains are also left out of **↓ Export All** and **↓ Fixtures**. The storage belongs to the extension folder: loading Jnator from another folder starts empty.
+- **Settings are kept.** Sensitive field marks, the **+ originals** choice, the search text, the method filters, hidden domains, color flags and the flag filter are saved in `chrome.storage.local` and restored when the panel opens. **Clear** removes captured data only. Hidden domains are also left out of **↓ Export All** and **↓ Fixtures**. The storage belongs to the extension folder: loading Jnator from another folder starts empty.
 
 ## Architecture
 

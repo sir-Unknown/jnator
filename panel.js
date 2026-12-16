@@ -516,8 +516,8 @@ $("methodFilters").addEventListener("click", (e) => {
 });
 
 // ─── Saved view filters ─────────────────────────────────────────
-// Search text, method filters and hidden domains persist in
-// chrome.storage.local and are restored when the panel opens.
+// Search text, method filters, hidden domains, color flags and the flag
+// filter persist in chrome.storage.local and are restored when the panel opens.
 
 const VIEW_FILTERS_STORAGE_KEY = "viewFilters";
 const ALL_METHODS = [...state.activeFilters];
@@ -528,7 +528,9 @@ function saveViewFilters() {
   const filters = {
     textFilter: $filter.value,
     methods: [...state.activeFilters],
-    hiddenServers: [...state.hiddenServers]
+    hiddenServers: [...state.hiddenServers],
+    flags: Object.fromEntries(state.endpointFlags),
+    flagFilter: [...state.activeFlagFilter]
   };
   chrome.storage.local.set({ [VIEW_FILTERS_STORAGE_KEY]: filters }).catch(err => {
     console.error("[Jnator] Saving filters failed:", err);
@@ -557,9 +559,17 @@ function applyViewFilters(saved) {
   if (Array.isArray(saved.hiddenServers)) {
     state.hiddenServers = new Set(saved.hiddenServers.filter(s => typeof s === "string"));
   }
+  const isColor = (id) => FLAG_COLORS.some(fc => fc.id === id);
+  if (saved.flags && typeof saved.flags === "object") {
+    state.endpointFlags = new Map(Object.entries(saved.flags).filter(([, color]) => isColor(color)));
+  }
+  if (Array.isArray(saved.flagFilter)) {
+    state.activeFlagFilter = new Set(saved.flagFilter.filter(isColor));
+  }
 
   renderEndpointList();
   renderHiddenServersBar();
+  renderFlagFilters();
   scheduleValueSearch();
 }
 
@@ -1593,8 +1603,6 @@ $("btnClear").addEventListener("click", () => {
   state.selectMode = false;
   state.selectedForExport.clear();
   state.collapsedServers.clear();
-  state.endpointFlags.clear();
-  state.activeFlagFilter.clear();
   $selectBar.classList.remove("visible");
   $("btnSelectExport").textContent = "☐ Select";
   updateStats();
@@ -1857,6 +1865,7 @@ function openFlagPicker(endpointKey, anchorEl) {
     dot.addEventListener("click", (e) => {
       e.stopPropagation();
       state.endpointFlags.set(endpointKey, dot.dataset.color);
+      saveViewFilters();
       closeFlagPicker();
       renderEndpointList();
       renderFlagFilters();
@@ -1869,6 +1878,7 @@ function openFlagPicker(endpointKey, anchorEl) {
     clearBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       state.endpointFlags.delete(endpointKey);
+      saveViewFilters();
       closeFlagPicker();
       renderEndpointList();
       renderFlagFilters();
@@ -1898,6 +1908,7 @@ function renderFlagFilters() {
     $ff.innerHTML = "";
     if (state.activeFlagFilter.size > 0) {
       state.activeFlagFilter.clear();
+      saveViewFilters();
       renderEndpointList();
     }
     return;
@@ -1923,6 +1934,7 @@ function renderFlagFilters() {
       } else {
         state.activeFlagFilter.add(color);
       }
+      saveViewFilters();
       renderEndpointList();
       renderFlagFilters();
     });
@@ -1932,6 +1944,7 @@ function renderFlagFilters() {
   if (clr) {
     clr.addEventListener("click", () => {
       state.activeFlagFilter.clear();
+      saveViewFilters();
       renderEndpointList();
       renderFlagFilters();
     });
