@@ -174,7 +174,7 @@
 
     /* Splitter between the endpoint list and the details: drag to resize, button to collapse */
     .splitter {
-      position: relative; width: 6px; flex-shrink: 0; cursor: col-resize; user-select: none;
+      position: relative; z-index: 6; width: 6px; flex-shrink: 0; cursor: col-resize; user-select: none;
       border-left: 1px solid var(--border); background: transparent; transition: background 0.12s;
     }
     .splitter:hover, .splitter:focus-visible, .splitter.dragging { background: var(--accent-glow); outline: none; }
@@ -457,16 +457,14 @@
     mark.search-hit { background: #fadb14; color: #000; border-radius: 1px; padding: 0 1px; }
     mark.search-hit.current { background: #fa8c16; outline: 2px solid #fa8c16; }
 
-    /* ─── Inspector (Deep Inspection Overlay) ──────────────── */
-    .inspector-overlay {
-      display: none; position: fixed; inset: 0; background: rgba(10,10,20,0.7);
-      z-index: 200; justify-content: center; align-items: center; backdrop-filter: blur(2px);
-    }
+    /* ─── Inspector (in the right pane) ────────────────────── */
+    /* Right pane: endpoint details, covered by the inspector while it is open */
+    .right-pane { position: relative; flex: 1; display: flex; min-width: 0; }
+    .inspector-overlay { display: none; position: absolute; inset: 0; z-index: 5; }
     .inspector-overlay.open { display: flex; }
     .inspector {
-      width: 96%; max-width: 1200px; height: 92vh; background: var(--bg-primary);
-      border: 1px solid var(--border); border-radius: 8px; display: flex;
-      flex-direction: column; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+      flex: 1; min-width: 0; background: var(--bg-primary);
+      display: flex; flex-direction: column; overflow: hidden;
     }
     .inspector-titlebar {
       display: flex; align-items: center; gap: 10px; padding: 10px 16px;
@@ -695,14 +693,36 @@
       aria-label="Resize the endpoint list" tabindex="0" title="Drag to resize, double-click to collapse">
       <button class="splitter-toggle" id="listToggle" title="Collapse the endpoint list" aria-expanded="true">◀</button>
     </div>
-    <div class="detail-panel" id="detailPanel">
-      <div class="detail-empty">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/>
-          <polyline points="13 2 13 9 20 9"/>
-        </svg>
-        <span>Browse a site to discover APIs</span>
-        <span style="font-size:11px">Select an endpoint to see details</span>
+    <div class="right-pane">
+      <div class="detail-panel" id="detailPanel">
+        <div class="detail-empty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/>
+            <polyline points="13 2 13 9 20 9"/>
+          </svg>
+          <span>Browse a site to discover APIs</span>
+          <span style="font-size:11px">Select an endpoint to see details</span>
+        </div>
+      </div>
+      <!-- Inspector: fills the right pane while open -->
+      <div class="inspector-overlay" id="inspectorOverlay">
+        <div class="inspector">
+          <div class="inspector-titlebar">
+            <span class="method-badge" id="inspMethod" style="font-size:12px"></span>
+            <span class="inspector-url" id="inspUrl"></span>
+            <span class="response-status" id="inspStatus" style="margin:0"></span>
+            <span style="flex:1"></span>
+            <button class="btn btn-send btn-sm" id="inspEditResend" title="Open in Edit & Resend">✎ Edit &amp; Resend</button>
+            <button class="composer-close" id="inspClose" title="Close the inspector, back to the details (Esc)">&times;</button>
+          </div>
+          <div class="inspector-tabs" id="inspTabs">
+            <button class="inspector-tab active" data-tab="headers">Headers</button>
+            <button class="inspector-tab" data-tab="payload">Payload</button>
+            <button class="inspector-tab" data-tab="response">Response</button>
+            <button class="inspector-tab" data-tab="schema">Schema</button>
+          </div>
+          <div class="inspector-content" id="inspContent"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -770,26 +790,6 @@
     </div>
   </div>
 
-  <!-- Inspector overlay -->
-  <div class="inspector-overlay" id="inspectorOverlay">
-    <div class="inspector">
-      <div class="inspector-titlebar">
-        <span class="method-badge" id="inspMethod" style="font-size:12px"></span>
-        <span class="inspector-url" id="inspUrl"></span>
-        <span class="response-status" id="inspStatus" style="margin:0"></span>
-        <span style="flex:1"></span>
-        <button class="btn btn-send btn-sm" id="inspEditResend" title="Open in Edit & Resend">✎ Edit &amp; Resend</button>
-        <button class="composer-close" id="inspClose" title="Close">&times;</button>
-      </div>
-      <div class="inspector-tabs" id="inspTabs">
-        <button class="inspector-tab active" data-tab="headers">Headers</button>
-        <button class="inspector-tab" data-tab="payload">Payload</button>
-        <button class="inspector-tab" data-tab="response">Response</button>
-        <button class="inspector-tab" data-tab="schema">Schema</button>
-      </div>
-      <div class="inspector-content" id="inspContent"></div>
-    </div>
-  </div>
 
   <!-- Selection bar -->
   <div class="select-bar" id="selectBar">

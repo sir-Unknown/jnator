@@ -27,7 +27,7 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - Endpoint grouping by server
 - Method and text filtering
 - Color flags for endpoint triage
-- Request/response inspector
+- Request/response inspector in the right pane: **🔍 Inspect** opens it in place of the details, × or Esc goes back, and selecting another endpoint keeps it open on the same tab
 - Response body search
 - Copy button for request/response bodies and schemas
 - Resizable, collapsible endpoint list: drag the divider (or focus it and use ←/→), click its button or double-click it to collapse

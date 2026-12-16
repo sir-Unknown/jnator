@@ -742,6 +742,8 @@ function renderEndpointList() {
       state.selectedKey = el.dataset.key;
       renderEndpointList();
       renderDetail(el.dataset.key);
+      // An open inspector follows the selection, on the same tab
+      if (isInspectorOpen()) openInspector(el.dataset.key, _inspTab);
     });
   });
 
@@ -1616,6 +1618,7 @@ $("btnClear").addEventListener("click", () => {
   state.activeFlagFilter.clear();
   $selectBar.classList.remove("visible");
   $("btnSelectExport").textContent = "☐ Select endpoints";
+  closeInspector();
   updateStats();
   renderEndpointList();
   renderHiddenServersBar();
@@ -2074,12 +2077,18 @@ let _inspSearchText = "";
 /** Status code whose latest response the Response tab shows; null = latest snapshot */
 let _inspRespStatus = null;
 
-function openInspector(endpointKey) {
+const isInspectorOpen = () => $inspOverlay.classList.contains("open");
+
+/**
+ * Show the inspector for an endpoint in the right pane, on `tab` when that
+ * tab applies to the endpoint, else on Headers.
+ */
+function openInspector(endpointKey, tab = "headers") {
   const ep = state.endpoints.get(endpointKey);
   if (!ep) return;
 
+  closeSensitivePicker();
   _inspKey = endpointKey;
-  _inspTab = "headers";
   _inspSearchText = "";
   _inspRespStatus = null;
 
@@ -2098,20 +2107,18 @@ function openInspector(endpointKey) {
   $("inspStatus").className = `response-status ${statusCls}`;
   $("inspStatus").style.margin = "0";
 
-  // Reset tabs
-  $("inspTabs").querySelectorAll(".inspector-tab").forEach(t => {
-    t.classList.toggle("active", t.dataset.tab === "headers");
-  });
-
   // Show/hide Payload tab based on method
   const payloadTab = $("inspTabs").querySelector('[data-tab="payload"]');
-  if (payloadTab) {
-    const hasQuery = latestSnap && Object.keys(urlParams(latestSnap.url)).length > 0;
-    const hasPayload = latestSnap?.body || hasQuery || ["post", "put", "patch"].includes(ep.method);
-    payloadTab.style.display = hasPayload ? "" : "none";
-  }
+  const hasQuery = latestSnap && Object.keys(urlParams(latestSnap.url)).length > 0;
+  const hasPayload = Boolean(latestSnap?.body || hasQuery || ["post", "put", "patch"].includes(ep.method));
+  payloadTab.style.display = hasPayload ? "" : "none";
+  if (tab === "payload" && !hasPayload) tab = "headers";
 
-  renderInspectorTab("headers");
+  $("inspTabs").querySelectorAll(".inspector-tab").forEach(t => {
+    t.classList.toggle("active", t.dataset.tab === tab);
+  });
+
+  renderInspectorTab(tab);
   $inspOverlay.classList.add("open");
 }
 
@@ -2694,14 +2701,11 @@ $("inspTabs").addEventListener("click", (e) => {
 // Inspector close
 $("inspClose").addEventListener("click", closeInspector);
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !$inspOverlay.classList.contains("open")) return;
+  if (e.key !== "Escape" || !isInspectorOpen()) return;
+  // Dialogs above the inspector handle their own Escape
+  if ($overlay.classList.contains("open") || $markOverlay.classList.contains("open")) return;
   if (_sensTarget) closeSensitivePicker();
   else closeInspector();
-});
-
-// Inspector backdrop click to close
-$inspOverlay.addEventListener("click", (e) => {
-  if (e.target === $inspOverlay) closeInspector();
 });
 
 // Inspector Edit & Resend button
