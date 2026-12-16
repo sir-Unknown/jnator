@@ -9,11 +9,12 @@
  */
 
 import { normalizePath, extractBaseUrl, parseQueryParams } from "./lib/normalizer.js";
-import { inferSchema, mergeSchemas } from "./lib/schema-inference.js";
+import { inferSchema, mergeSchemas, detectStringFormat } from "./lib/schema-inference.js";
 import { shouldCapture, sanitizeHeaders, detectAuth, detectQueryAuth } from "./lib/security-filters.js";
 import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
 import { buildFixtures, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/fixture-anonymizer.js";
 import { urlParams, typedParamValue } from "./lib/form-params.js";
+import { findValueMatches, MIN_VALUE_QUERY } from "./lib/value-search.js";
 import {
   BODY_KINDS, CATEGORIES, CATEGORY_BY_ID, childPath, itemPath, emptyRules, parseRules, mergeRules, ruleFor,
   fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker
@@ -66,7 +67,12 @@ const state = {
   sensitiveRules: emptyRules(),
 
   /** Also download the original responses with a fixture export; persisted in chrome.storage.local */
-  saveOriginals: false
+  saveOriginals: false,
+
+  /** @type {import("./lib/value-search.js").ValueMatch[]} fields whose value contains the search text */
+  valueMatches: [],
+  /** @type {Set<string>} endpoint keys with a value match */
+  valueMatchKeys: new Set()
 };
 
 // Available flag colors
@@ -113,6 +119,7 @@ chrome.devtools.network.onRequestFinished.addListener((harEntry) => {
   processEntry(harEntry, Date.now());
   updateStats();
   renderEndpointList();
+  scheduleValueSearch();
 });
 
 // Requests DevTools recorded before this panel loaded (the Network panel's
@@ -132,6 +139,7 @@ chrome.devtools.network.getHAR((harLog) => {
   if (imported > 0) {
     updateStats();
     renderEndpointList();
+    scheduleValueSearch();
     showToast(`Imported ${imported} earlier request${imported === 1 ? "" : "s"}`);
   }
 });
@@ -247,6 +255,7 @@ function processEntry(harEntry, timestamp) {
 
     // Re-render detail if this endpoint is selected (for log + schema updates)
     if (state.selectedKey === key) renderDetail(key);
+    scheduleValueSearch();
   });
 }
 
@@ -315,7 +324,7 @@ function getFilteredEndpoints() {
         ...ep.sampleUrls
       ].join(" ").toLowerCase();
 
-      if (!haystack.includes(q)) continue;
+      if (!haystack.includes(q) && !state.valueMatchKeys.has(key)) continue;
     }
 
     result.push([key, ep]);
@@ -327,6 +336,168 @@ function getFilteredEndpoints() {
 $filter.addEventListener("input", (e) => {
   state.textFilter = e.target.value.toLowerCase().trim();
   renderEndpointList();
+  scheduleValueSearch();
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// Value Search: find captured values and mark them all at once
+// ═══════════════════════════════════════════════════════════════════
+
+const $valueMatchBar = $("valueMatchBar");
+const $markOverlay = $("markOverlay");
+let _valueSearchTimer = null;
+
+/** Search values shortly after typing or capturing stops; parsing bodies is not free. */
+function scheduleValueSearch() {
+  clearTimeout(_valueSearchTimer);
+  _valueSearchTimer = setTimeout(runValueSearch, 200);
+}
+
+function runValueSearch() {
+  const q = state.textFilter;
+  state.valueMatches = q.length >= MIN_VALUE_QUERY ? findValueMatches(state.endpoints, q) : [];
+  const keys = new Set(state.valueMatches.map(m => m.endpointKey));
+  const changed = keys.size !== state.valueMatchKeys.size || [...keys].some(k => !state.valueMatchKeys.has(k));
+  state.valueMatchKeys = keys;
+  if (changed) renderEndpointList();
+  renderValueMatchBar();
+}
+
+function renderValueMatchBar() {
+  const matches = state.valueMatches;
+  if (matches.length === 0) {
+    $valueMatchBar.classList.remove("visible");
+    $valueMatchBar.innerHTML = "";
+    return;
+  }
+  const fields = matches.length === 1 ? "1 field" : `${matches.length} fields`;
+  const endpoints = state.valueMatchKeys.size === 1 ? "1 endpoint" : `${state.valueMatchKeys.size} endpoints`;
+  $valueMatchBar.innerHTML = `🏷 ${fields} in ${endpoints} hold a value containing “${escText(state.textFilter)}”
+    <button class="btn btn-sm btn-primary" id="btnMarkMatches">Mark as sensitive…</button>`;
+  $valueMatchBar.classList.add("visible");
+}
+
+$valueMatchBar.addEventListener("click", (e) => {
+  if (e.target.closest("#btnMarkMatches")) openMarkDialog();
+});
+
+/** Category for one value by its format: email for an address, and so on; "" if unknown. */
+function categoryOfValue(text) {
+  switch (detectStringFormat(text)) {
+    case "email": return "email";
+    case "uri": return "url";
+    case "date": return "birthdate";
+    case "date-time": return "date";
+    case "uuid": return "id";
+  }
+  return /^\d+$/.test(text) ? "id" : "";
+}
+
+/** Category to preselect: the one all matched values share, e.g. email when every match is an address. */
+function suggestedCategory(matches) {
+  const categories = new Set(matches.map(m => categoryOfValue(m.sample)));
+  return categories.size === 1 ? [...categories][0] : "";
+}
+
+function openMarkDialog() {
+  const matches = state.valueMatches;
+  if (matches.length === 0) return;
+
+  const q = state.textFilter;
+  const suggested = suggestedCategory(matches);
+  const highlight = (text) => {
+    const shown = text.length > 90 ? `${text.slice(0, 90)}…` : text;
+    const i = shown.toLowerCase().indexOf(q);
+    if (i < 0) return escText(shown);
+    return `${escText(shown.slice(0, i))}<mark class="search-hit">${escText(shown.slice(i, i + q.length))}</mark>${escText(shown.slice(i + q.length))}`;
+  };
+
+  let rows = "";
+  matches.forEach((m, i) => {
+    const rule = ruleFor(state.sensitiveRules, fieldRulesFor(state.sensitiveRules, m.where, m.endpointKey), m.path, m.key);
+    rows += `<tr>
+      <td><input type="checkbox" class="mark-row" data-idx="${i}" checked></td>
+      <td><span class="method-badge ${m.method}">${m.method.toUpperCase()}</span> ${escText(m.endpointPath)}</td>
+      <td>${m.where}: ${escText(m.path || "(root)")}</td>
+      <td class="mark-sample">${highlight(m.sample)}${m.count > 1 ? ` <span class="mark-count">×${m.count}</span>` : ""}</td>
+      <td>${rule ? escText(CATEGORY_BY_ID.get(rule.id).label) : ""}</td>
+    </tr>`;
+  });
+
+  const options = CATEGORIES.map(c =>
+    `<option value="${c.id}"${c.id === suggested ? " selected" : ""}>${escText(c.label)}</option>`).join("");
+
+  $markOverlay.innerHTML = `<div class="mark-dialog" role="dialog" aria-label="Mark values">
+    <div class="mark-dialog-title">Mark values containing “${escText(q)}”</div>
+    <div class="mark-dialog-controls">
+      <label>Kind of data
+        <select id="markCategory">
+          <option value="" disabled${suggested ? "" : " selected"}>Choose…</option>${options}
+        </select>
+      </label>
+      <label class="mark-scope"><input type="checkbox" id="markKeyScope">
+        Every field with the same name, on all endpoints</label>
+    </div>
+    <div class="mark-dialog-list">
+      <table class="insp-header-table">
+        <tr><th><input type="checkbox" id="markAll" checked title="Select all"></th><th>Endpoint</th><th>Field</th><th>Value</th><th>Marked as</th></tr>
+        ${rows}
+      </table>
+    </div>
+    <div class="mark-dialog-actions">
+      <button class="btn" data-mark-action="cancel">Cancel</button>
+      <button class="btn btn-primary" data-mark-action="apply">Mark selected</button>
+    </div>
+  </div>`;
+  $markOverlay.classList.add("open");
+}
+
+function closeMarkDialog() {
+  $markOverlay.classList.remove("open");
+  $markOverlay.innerHTML = "";
+}
+
+function applyMarkDialog() {
+  const category = $("markCategory").value;
+  if (!category) {
+    showToast("Choose a kind of data first");
+    return;
+  }
+  const byKey = $("markKeyScope").checked;
+  const rules = state.sensitiveRules;
+  const selected = [...$markOverlay.querySelectorAll(".mark-row:checked")]
+    .map(box => state.valueMatches[Number(box.dataset.idx)]);
+  if (selected.length === 0) {
+    showToast("No fields selected");
+    return;
+  }
+
+  for (const m of selected) {
+    if (byKey && m.key) {
+      setKeyRule(rules, m.key, category);
+      deleteFieldRule(rules, m.where, m.endpointKey, m.path); // a field rule would hide the key rule here
+    } else {
+      setFieldRule(rules, m.where, m.endpointKey, m.path, category);
+    }
+  }
+  closeMarkDialog();
+  sensitiveRulesChanged();
+  showToast(`Marked ${selected.length} field${selected.length === 1 ? "" : "s"} as ${CATEGORY_BY_ID.get(category).label}`);
+}
+
+$markOverlay.addEventListener("click", (e) => {
+  if (e.target === $markOverlay) return closeMarkDialog();
+  if (e.target.id === "markAll") {
+    $markOverlay.querySelectorAll(".mark-row").forEach(box => { box.checked = e.target.checked; });
+    return;
+  }
+  const action = e.target.closest("[data-mark-action]")?.dataset.markAction;
+  if (action === "cancel") closeMarkDialog();
+  if (action === "apply") applyMarkDialog();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $markOverlay.classList.contains("open")) closeMarkDialog();
 });
 
 $("methodFilters").addEventListener("click", (e) => {
@@ -1382,6 +1553,7 @@ $("btnClear").addEventListener("click", () => {
     </svg>
     <span>Data cleared — browse a site to discover APIs</span>
   </div>`;
+  scheduleValueSearch();
   showToast("All data cleared");
 });
 

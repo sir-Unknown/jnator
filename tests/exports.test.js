@@ -13,6 +13,7 @@ import { inferSchema, mergeSchemas } from "../lib/schema-inference.js";
 import { generateSpec } from "../lib/openapi-generator.js";
 import { buildFixtures, buildOriginals } from "../lib/fixture-anonymizer.js";
 import { shouldCapture } from "../lib/security-filters.js";
+import { findValueMatches } from "../lib/value-search.js";
 import {
   emptyRules, parseRules, mergeRules, setFieldRule, setKeyRule, typeMarker
 } from "../lib/sensitive-categories.js";
@@ -232,6 +233,33 @@ test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes
 
   const original = buildOriginals(endpoints).responses.find(o => o.path === "/connect/authorize/callback");
   assert.equal(original.redirect, "https://app.example.test/callback.html?code=SECRETCODE&state=xyz");
+});
+
+test("value search finds a value in responses, forms and queries, and its matches mark every one", () => {
+  const endpoints = capture([
+    { url: `${API}/api/users/1`, response: { email: "jan@school.example", contacts: [{ email: "other@x.example" }, { email: "JAN@school.example" }] } },
+    { url: `${API}/api/users/2`, response: { "jan@school.example": { role: "parent" } } },
+    { method: "post", url: `${API}/login?hint=jan%40school.example`, request: "user=jan@school.example&pw=x", contentType: "application/x-www-form-urlencoded", response: {} }
+  ]);
+
+  const matches = findValueMatches(endpoints, "JAN@school");
+  const found = matches.map(m => `${m.endpointKey} ${m.where} ${m.path} ${m.key} ×${m.count}`).sort();
+  assert.deepEqual(found, [
+    "get /api/users/{userId} response contacts[].email email ×1",
+    "get /api/users/{userId} response email email ×1",
+    "post /login query hint hint ×1",
+    "post /login request user user ×1"
+  ]);
+  assert.deepEqual(findValueMatches(endpoints, "ja"), [], "too short");
+
+  const rules = emptyRules();
+  for (const m of matches) setFieldRule(rules, m.where, m.endpointKey, m.path, "email");
+  const doc = buildFixtures(endpoints, { rules });
+  const text = JSON.stringify(doc);
+  assert.ok(!text.includes("school.example"));
+  const login = doc.fixtures.find(f => f.path === "/login");
+  assert.equal(login.query.hint, "<str:18:email>");
+  assert.equal(login.requestForm.user, "<str:18:email>");
 });
 
 test("type markers count characters, not UTF-16 units", () => {

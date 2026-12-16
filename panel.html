@@ -87,6 +87,37 @@
       color: var(--text-primary); font-size: 11px; font-family: var(--mono); outline: none;
     }
     .filter-input:focus { border-color: var(--accent); }
+
+    /* Value matches of the search, with bulk marking */
+    .value-match-bar {
+      display: none; align-items: center; gap: 10px; padding: 4px 12px; font-size: 11px;
+      background: var(--accent-glow); color: var(--accent); border-bottom: 1px solid var(--border); flex-shrink: 0;
+    }
+    .value-match-bar.visible { display: flex; }
+    .mark-overlay {
+      display: none; position: fixed; inset: 0; z-index: 400; background: rgba(10,10,20,0.7);
+      justify-content: center; align-items: center;
+    }
+    .mark-overlay.open { display: flex; }
+    .mark-dialog {
+      width: 92%; max-width: 1000px; max-height: 86vh; display: flex; flex-direction: column; gap: 10px;
+      background: var(--bg-primary); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    }
+    .mark-dialog-title { font-size: 13px; font-weight: 600; color: var(--accent); }
+    .mark-dialog-controls { display: flex; gap: 16px; align-items: center; font-size: 11px; color: var(--text-secondary); }
+    .mark-dialog-controls select {
+      margin-left: 6px; padding: 3px 6px; font-size: 11px; background: var(--bg-input);
+      color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px;
+    }
+    .mark-scope { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+    .mark-dialog-list { overflow: auto; min-height: 0; flex: 1; }
+    .mark-dialog-list th { text-align: left; font-size: 10px; color: var(--text-muted); padding: 3px 8px; }
+    .mark-dialog-list td:first-child, .mark-dialog-list th:first-child { width: 24px; }
+    .mark-dialog-list td { color: var(--text-secondary) !important; white-space: normal !important; width: auto !important; }
+    .mark-sample { word-break: break-all; }
+    .mark-count { color: var(--text-muted); }
+    .mark-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
     .filter-input::placeholder { color: var(--text-muted); }
     .method-filters { display: flex; gap: 2px; }
     .method-chip {
@@ -589,7 +620,7 @@
 
   <!-- Filter bar -->
   <div class="filter-bar">
-    <input class="filter-input" id="filterInput" placeholder="Search by URL, path, domain... (e.g. users, /api/v2, example.com)" type="text">
+    <input class="filter-input" id="filterInput" placeholder="Search by URL, path, domain or value... (e.g. users, example.com, jan@school.nl)" type="text">
     <div class="method-filters" id="methodFilters">
       <button class="method-chip active" data-method="get">GET</button>
       <button class="method-chip active" data-method="post">POST</button>
@@ -600,6 +631,9 @@
     </div>
     <div class="flag-filters" id="flagFilters"></div>
   </div>
+
+  <!-- Fields whose value matches the search -->
+  <div class="value-match-bar" id="valueMatchBar"></div>
 
   <!-- Hidden servers bar -->
   <div class="hidden-servers-bar" id="hiddenServersBar"></div>
@@ -723,6 +757,9 @@
   <!-- Sensitive field category picker (floating, above the inspector) -->
   <div class="sens-picker" id="sensitivePicker"></div>
   <input type="file" id="sensImportFile" accept="application/json,.json" hidden>
+
+  <!-- Mark all fields whose value matches the search -->
+  <div class="mark-overlay" id="markOverlay"></div>
 
   <!-- Export warning toast -->
   <div class="export-warning-toast" id="exportWarningToast">

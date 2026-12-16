@@ -126,6 +126,8 @@ Click a value to give it a category: in the endpoint details (request body, quer
 
 A mark applies to that field path in that endpoint's response, request body or query (`values[].author.displayName`, `ReturnUrl.query.client_id`), or, with **Every "…" field on all endpoints**, to every field with that name in requests, responses and query strings. Form-encoded request bodies and query strings are shown and marked as params. Use **Not sensitive** for codes a test needs, such as a `type` or `status`. The picker shows the marker for each category and the marker without a mark. The OpenAPI export adds `x-sensitive: "<category>"` to marked fields.
 
+**Mark by searching.** Type a value in the search bar, for example an email address. Besides URLs and paths, the search looks in the captured response bodies, request bodies and query params, and lists every endpoint with a matching value. A bar below the search shows how many fields match; **Mark as sensitive…** opens a list of those fields with their value, where you pick the kind of data (preselected when all matches are, say, email addresses), untick fields you want to leave alone, and mark the rest at once. Searching needs at least 3 characters.
+
 Marks are listed in the inspector under the body, persist in `chrome.storage.local` and are not removed by **Clear**. **↓ Export marks** downloads all marks as `jnator-sensitive-fields-<date>.json`; **↑ Import marks** adds the marks from such a file, replacing marks for the same field. The file holds endpoint paths, field names and categories, no values.
 
 ## Screenshots
