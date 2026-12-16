@@ -15,7 +15,7 @@ import { buildFixtures, buildOriginals } from "../lib/fixture-anonymizer.js";
 import { shouldCapture } from "../lib/security-filters.js";
 import { findValueMatches } from "../lib/value-search.js";
 import {
-  emptyRules, parseRules, mergeRules, setFieldRule, setKeyRule, typeMarker
+  emptyRules, mergeRules, setFieldRule, setKeyRule, typeMarker
 } from "../lib/sensitive-categories.js";
 
 const API = "https://api.example.test";
@@ -159,13 +159,14 @@ test("originals match the fixtures one to one and hold the real responses", () =
   assert.deepEqual(originals.find(o => o.path === "/api/users/{userId}").responseBody, user);
 });
 
-test("rules from storage or an import drop unknown categories and treat any field name as data", () => {
+test("imported marks drop unknown categories and treat any field name as data", () => {
   const raw = JSON.parse(`{
     "response": { "get /a": { "name": "name", "x": "no-such-category" } },
     "request": { "post /a": { "__proto__": "secret" } },
     "keys": { "constructor": "keep", "y": 42 }
   }`);
-  const rules = parseRules(raw);
+  const rules = emptyRules();
+  assert.equal(mergeRules(rules, raw), 3);
   // JSON.parse, not an object literal: a literal "__proto__" key would set the prototype
   assert.deepEqual(JSON.parse(JSON.stringify(rules)), JSON.parse(`{
     "response": { "get /a": { "name": "name" } },

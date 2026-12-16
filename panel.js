@@ -16,7 +16,7 @@ import { buildFixtures, buildOriginals, createAnonymizer, parseRequestBody } fro
 import { urlParams, typedParamValue } from "./lib/form-params.js";
 import { findValueMatches, MIN_VALUE_QUERY } from "./lib/value-search.js";
 import {
-  BODY_KINDS, CATEGORIES, CATEGORY_BY_ID, childPath, itemPath, emptyRules, parseRules, mergeRules, ruleFor,
+  BODY_KINDS, CATEGORIES, CATEGORY_BY_ID, childPath, itemPath, emptyRules, mergeRules, ruleFor,
   fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker
 } from "./lib/sensitive-categories.js";
 
@@ -63,10 +63,10 @@ const state = {
   /** @type {Set<string>} active flag color filters (empty = show all) */
   activeFlagFilter: new Set(),
 
-  /** Sensitive field categories set in the inspector; persisted in chrome.storage.local */
+  /** Sensitive field categories set by clicking values; in memory only, like all panel state */
   sensitiveRules: emptyRules(),
 
-  /** Also download the original responses with a fixture export; persisted in chrome.storage.local */
+  /** Also download the original responses with a fixture export */
   saveOriginals: false,
 
   /** @type {import("./lib/value-search.js").ValueMatch[]} fields whose value contains the search text */
@@ -337,7 +337,6 @@ $filter.addEventListener("input", (e) => {
   state.textFilter = e.target.value.toLowerCase().trim();
   renderEndpointList();
   scheduleValueSearch();
-  scheduleSaveViewFilters();
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -512,70 +511,7 @@ $("methodFilters").addEventListener("click", (e) => {
     state.activeFilters.add(method);
   }
   renderEndpointList();
-  saveViewFilters();
 });
-
-// ─── Saved view filters ─────────────────────────────────────────
-// Search text, method filters, hidden domains, color flags and the flag
-// filter persist in chrome.storage.local and are restored when the panel opens.
-
-const VIEW_FILTERS_STORAGE_KEY = "viewFilters";
-const ALL_METHODS = [...state.activeFilters];
-let _saveViewFiltersTimer = null;
-
-function saveViewFilters() {
-  clearTimeout(_saveViewFiltersTimer);
-  const filters = {
-    textFilter: $filter.value,
-    methods: [...state.activeFilters],
-    hiddenServers: [...state.hiddenServers],
-    flags: Object.fromEntries(state.endpointFlags),
-    flagFilter: [...state.activeFlagFilter]
-  };
-  chrome.storage.local.set({ [VIEW_FILTERS_STORAGE_KEY]: filters }).catch(err => {
-    console.error("[Jnator] Saving filters failed:", err);
-  });
-}
-
-/** Typing saves once it pauses. */
-function scheduleSaveViewFilters() {
-  clearTimeout(_saveViewFiltersTimer);
-  _saveViewFiltersTimer = setTimeout(saveViewFilters, 300);
-}
-
-function applyViewFilters(saved) {
-  if (!saved || typeof saved !== "object") return;
-
-  if (typeof saved.textFilter === "string") {
-    $filter.value = saved.textFilter;
-    state.textFilter = saved.textFilter.toLowerCase().trim();
-  }
-  if (Array.isArray(saved.methods)) {
-    state.activeFilters = new Set(saved.methods.filter(m => ALL_METHODS.includes(m)));
-    $("methodFilters").querySelectorAll(".method-chip").forEach(chip => {
-      chip.classList.toggle("active", state.activeFilters.has(chip.dataset.method));
-    });
-  }
-  if (Array.isArray(saved.hiddenServers)) {
-    state.hiddenServers = new Set(saved.hiddenServers.filter(s => typeof s === "string"));
-  }
-  const isColor = (id) => FLAG_COLORS.some(fc => fc.id === id);
-  if (saved.flags && typeof saved.flags === "object") {
-    state.endpointFlags = new Map(Object.entries(saved.flags).filter(([, color]) => isColor(color)));
-  }
-  if (Array.isArray(saved.flagFilter)) {
-    state.activeFlagFilter = new Set(saved.flagFilter.filter(isColor));
-  }
-
-  renderEndpointList();
-  renderHiddenServersBar();
-  renderFlagFilters();
-  scheduleValueSearch();
-}
-
-chrome.storage.local.get(VIEW_FILTERS_STORAGE_KEY)
-  .then(stored => applyViewFilters(stored[VIEW_FILTERS_STORAGE_KEY]))
-  .catch(err => console.error("[Jnator] Loading filters failed:", err));
 
 // ═══════════════════════════════════════════════════════════════════
 // Domain Hiding
@@ -583,7 +519,6 @@ chrome.storage.local.get(VIEW_FILTERS_STORAGE_KEY)
 
 function hideServer(baseUrl) {
   state.hiddenServers.add(baseUrl);
-  saveViewFilters();
   renderEndpointList();
   renderHiddenServersBar();
   showToast(`Hidden: ${baseUrl.replace(/^https?:\/\//, "")}`);
@@ -591,7 +526,6 @@ function hideServer(baseUrl) {
 
 function restoreServer(baseUrl) {
   state.hiddenServers.delete(baseUrl);
-  saveViewFilters();
   renderEndpointList();
   renderHiddenServersBar();
 }
@@ -1598,11 +1532,14 @@ $("btnClear").addEventListener("click", () => {
   state.securitySchemes = {};
   state.requestCount = 0;
   state.selectedKey = null;
+  state.hiddenServers.clear();
   state.logExpanded = false;
   state.logExpandedRows.clear();
   state.selectMode = false;
   state.selectedForExport.clear();
   state.collapsedServers.clear();
+  state.endpointFlags.clear();
+  state.activeFlagFilter.clear();
   $selectBar.classList.remove("visible");
   $("btnSelectExport").textContent = "☐ Select";
   updateStats();
@@ -1677,19 +1614,9 @@ function exportFixtures(endpoints, name) {
   return true;
 }
 
-const SAVE_ORIGINALS_STORAGE_KEY = "saveOriginals";
-
 $("optSaveOriginals").addEventListener("change", (e) => {
   state.saveOriginals = e.target.checked;
-  chrome.storage.local.set({ [SAVE_ORIGINALS_STORAGE_KEY]: state.saveOriginals }).catch(err => {
-    console.error("[Jnator] Saving option failed:", err);
-  });
 });
-
-chrome.storage.local.get(SAVE_ORIGINALS_STORAGE_KEY).then(stored => {
-  state.saveOriginals = stored[SAVE_ORIGINALS_STORAGE_KEY] === true;
-  $("optSaveOriginals").checked = state.saveOriginals;
-}).catch(err => console.error("[Jnator] Loading option failed:", err));
 
 $("btnExport").addEventListener("click", () => {
   if (state.endpoints.size === 0) {
@@ -1865,7 +1792,6 @@ function openFlagPicker(endpointKey, anchorEl) {
     dot.addEventListener("click", (e) => {
       e.stopPropagation();
       state.endpointFlags.set(endpointKey, dot.dataset.color);
-      saveViewFilters();
       closeFlagPicker();
       renderEndpointList();
       renderFlagFilters();
@@ -1878,7 +1804,6 @@ function openFlagPicker(endpointKey, anchorEl) {
     clearBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       state.endpointFlags.delete(endpointKey);
-      saveViewFilters();
       closeFlagPicker();
       renderEndpointList();
       renderFlagFilters();
@@ -1908,7 +1833,6 @@ function renderFlagFilters() {
     $ff.innerHTML = "";
     if (state.activeFlagFilter.size > 0) {
       state.activeFlagFilter.clear();
-      saveViewFilters();
       renderEndpointList();
     }
     return;
@@ -1934,7 +1858,6 @@ function renderFlagFilters() {
       } else {
         state.activeFlagFilter.add(color);
       }
-      saveViewFilters();
       renderEndpointList();
       renderFlagFilters();
     });
@@ -1944,7 +1867,6 @@ function renderFlagFilters() {
   if (clr) {
     clr.addEventListener("click", () => {
       state.activeFlagFilter.clear();
-      saveViewFilters();
       renderEndpointList();
       renderFlagFilters();
     });
@@ -2327,7 +2249,6 @@ function renderInspResponse(ep, snap) {
 
 // ─── Sensitive field marking ─────────────────────────────────────
 
-const RULES_STORAGE_KEY = "sensitiveRules";
 const ESC_CHARS = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escText = (s) => String(s).replace(/[&<>"']/g, c => ESC_CHARS[c]);
 
@@ -2423,14 +2344,6 @@ $sensImportFile.addEventListener("change", async () => {
   showToast(`Imported ${count} mark${count === 1 ? "" : "s"}`);
 });
 
-function saveSensitiveRules() {
-  // Plain objects for storage; the in-memory maps have no prototype
-  const plain = JSON.parse(JSON.stringify(state.sensitiveRules));
-  chrome.storage.local.set({ [RULES_STORAGE_KEY]: plain }).catch(err => {
-    console.error("[Jnator] Saving sensitive fields failed:", err);
-  });
-}
-
 /** Re-render the views that show marks: the open inspector tab and the detail panel. */
 function rerenderMarkedTab() {
   if (_inspKey && (_inspTab === "response" || _inspTab === "payload")) renderInspectorTab(_inspTab);
@@ -2456,15 +2369,9 @@ function fillTree(el, value, where, endpointKey, params = false) {
 }
 
 function sensitiveRulesChanged() {
-  saveSensitiveRules();
   closeSensitivePicker();
   rerenderMarkedTab();
 }
-
-chrome.storage.local.get(RULES_STORAGE_KEY).then(stored => {
-  state.sensitiveRules = parseRules(stored[RULES_STORAGE_KEY]);
-  rerenderMarkedTab();
-}).catch(err => console.error("[Jnator] Loading sensitive fields failed:", err));
 
 const $sensPicker = $("sensitivePicker");
 /** @type {{ path: string, key: string, where: import("./lib/sensitive-categories.js").BodyKind, endpointKey: string }|null} */

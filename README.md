@@ -102,7 +102,7 @@ Query strings (`query`) and form-encoded request bodies (`requestForm`) are stru
 
 Pages (HTML) keep their content type, the body becomes `<str:N>`. A redirect records its target as `redirect: { url, query }`, so an authorization `code` in a callback URL becomes `<str:N>`. Mark `client_id`, `scope` and similar as **Not sensitive** to keep them.
 
-Tick **+ originals** next to **↓ Fixtures** to also save the unmodified responses in a separate file, `jnator-<date>.original.json`, for reference. It holds the same responses in the same order as the fixtures file (entry *i* belongs to fixture *i*), with the real URL, query params, redirect target, capture time and complete response body; request bodies and headers are left out. That file contains real personal data: keep it on your machine and do not share or commit it. The choice is remembered.
+Tick **+ originals** next to **↓ Fixtures** to also save the unmodified responses in a separate file, `jnator-<date>.original.json`, for reference. It holds the same responses in the same order as the fixtures file (entry *i* belongs to fixture *i*), with the real URL, query params, redirect target, capture time and complete response body; request bodies and headers are left out. That file contains real personal data: keep it on your machine and do not share or commit it.
 
 ### Marking Sensitive Fields
 
@@ -128,7 +128,7 @@ A mark applies to that field path in that endpoint's response, request body or q
 
 **Mark by searching.** Type a value in the search bar, for example an email address. Besides URLs and paths, the search looks in the captured response bodies, request bodies and query params, and lists every endpoint with a matching value. A bar below the search shows how many fields match; **Mark as sensitive…** opens a list of those fields with their value, where you pick the kind of data (preselected when all matches are, say, email addresses), untick fields you want to leave alone, and mark the rest at once. Searching needs at least 3 characters.
 
-Marks are listed in the inspector under the body, persist in `chrome.storage.local` and are not removed by **Clear**. **↓ Export marks** downloads all marks as `jnator-sensitive-fields-<date>.json`; **↑ Import marks** adds the marks from such a file, replacing marks for the same field. The file holds endpoint paths, field names and categories, no values.
+Marks are listed in the inspector under the body. They stay until DevTools closes (**Clear** keeps them) and are never saved by Jnator. To reuse them, **↓ Export marks** downloads all marks as `jnator-sensitive-fields-<date>.json`; **↑ Import marks** adds the marks from such a file, replacing marks for the same field. The file holds endpoint paths, field names and categories, no values.
 
 ## Screenshots
 
@@ -175,7 +175,7 @@ Marks are listed in the inspector under the body, persist in `chrome.storage.loc
 - **API calls, pages and redirects.** JSON and other API responses, page navigations (including login pages and form posts) and redirects are captured. Scripts, styles, images, fonts and HTML fragments are skipped.
 - **Earlier requests from the Network panel.** When the panel loads, Jnator imports the requests DevTools already recorded since it was opened (`chrome.devtools.network.getHAR()`). Requests made before DevTools opened are missing: open DevTools first, then reload the page or sign in.
 - **Lost when DevTools closes.** Captured endpoints and responses live in memory only; export before you close DevTools.
-- **Settings are kept.** Sensitive field marks, the **+ originals** choice, the search text, the method filters, hidden domains, color flags and the flag filter are saved in `chrome.storage.local` and restored when the panel opens. **Clear** removes captured data only. Hidden domains are also left out of **↓ Export All** and **↓ Fixtures**. The storage belongs to the extension folder: loading Jnator from another folder starts empty.
+- **Nothing is saved.** Jnator has no storage permission and keeps no state between sessions: search text, filters, hidden domains, color flags, sensitive field marks and the **+ originals** choice start fresh each time DevTools opens. Only files you download leave the panel.
 
 ## Architecture
 
@@ -256,7 +256,7 @@ Categories and the marker format are defined in `lib/sensitive-categories.js`.
 - Manifest V3
 - Chrome DevTools extension
 - Minimum Chrome version: 110
-- Single declared permission: `storage`
+- No permissions: nothing is stored or sent anywhere
 - Zero npm dependencies
 - Pure HTML, CSS, and JavaScript
 
