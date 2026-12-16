@@ -18,7 +18,8 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - Detects common authentication schemes such as Bearer, Basic, and API keys
 - Groups endpoints by server and method inside a DevTools panel
 - Lets you inspect captured traffic in detail
-- Exports a generated OpenAPI 3.1 JSON document
+- Exports a generated OpenAPI 3.1 JSON document without observed values
+- Exports anonymized request/response fixtures for tests
 
 ## Current Feature Set
 
@@ -29,8 +30,78 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - Request/response inspector
 - Response body search
 - Request log per endpoint
-- Selective export
+- Selective export (OpenAPI and fixtures)
 - Edit and resend from the inspected page context
+
+## Exports For Models And Tests
+
+**↓ Export All** writes `jnator-<date>.openapi.json`, a structure-only OpenAPI 3.1 document you can feed to a model generator (for example `datamodel-codegen --input-file-type openapi`):
+
+- no `example` values for parameters or body fields
+- nullable fields as `type: ["string", "null"]`; `required` lists the keys present in every sample, so optional fields stand out
+- array items merged over up to 50 items per response
+- `enum` for non-personal codes only: UPPER_SNAKE_CASE strings, and short code-like strings or integers under keys ending in `type`, `status`, `state`, `kind`, `category` and similar
+- objects keyed by ids, dates or names become maps (`additionalProperties`), so those keys stay out of the document
+
+**↓ Fixtures** writes `jnator-<date>.fixtures.json`: per endpoint and status code, the latest captured request and response with the real structure and every value replaced by its type marker.
+
+```json
+{
+  "generator": "Jnator fixtures",
+  "servers": ["https://api.example.com"],
+  "fixtures": [
+    {
+      "method": "GET",
+      "path": "/api/users/{userId}",
+      "url": "https://api.example.com/api/users/<int>?limit=<int>",
+      "status": 200,
+      "responseBody": {
+        "id": "<int>",
+        "displayName": "<str:10:name>",
+        "email": "<str:17>",
+        "avatar": null,
+        "active": "<bool>",
+        "roles": [{ "type": "<int>", "school": { "id": "<int>", "name": "<str:12>" } }]
+      }
+    }
+  ]
+}
+```
+
+| Value | Marker |
+| --- | --- |
+| text of N characters | `<str:N>` |
+| integer | `<int>` |
+| decimal number | `<float>` |
+| boolean | `<bool>` |
+| `null`, `""` | unchanged, like Home Assistant's redaction |
+| sensitive key (`password`, `token`, …) | `<secret>` |
+
+The original value is gone; for text only the length remains. Dynamic path segments and query values in `url` get markers too. Object keys that are data (ids, dates, names) are replaced by markers. Arrays are cut to 3 items.
+
+Tick **+ originals** next to **↓ Fixtures** to also save the unmodified responses in a separate file, `jnator-<date>.original.json`, for reference. It holds the same responses in the same order as the fixtures file (entry *i* belongs to fixture *i*), with the real URL, capture time and complete response body; request bodies and headers are left out. That file contains real personal data: keep it on your machine and do not share or commit it. The choice is remembered.
+
+### Marking Sensitive Fields
+
+In the inspector's **Response** tab, click a value to give it a category. The category is appended to the marker, so you can see what the value was: `<str:10:name>`, `<int:id>`.
+
+| Category | Example marker |
+| --- | --- |
+| Person name | `<str:10:name>` |
+| Username | `<str:8:username>` |
+| Email address | `<str:17:email>` |
+| Phone number | `<str:11:phone>` |
+| Address / location | `<str:14:address>` |
+| Date of birth | `<str:10:birthdate>` |
+| Date / time | `<str:25:date>` |
+| Identifier | `<int:id>` |
+| School / group / class | `<str:12:organization>` |
+| Free text (title, message) | `<str:240:text>` |
+| URL / file link | `<str:48:url>` |
+| Secret / token | `<secret>` |
+| Not sensitive (keep value) | the real value |
+
+A mark applies to that field path on that endpoint (`values[].author.displayName`), or, with **Every "…" field on all endpoints**, to every field with that name in requests, responses and query strings. Use **Not sensitive** for codes a test needs, such as a `type` or `status`. The picker shows the marker for each category and the marker without a mark. Marks are listed under the response, persist in `chrome.storage.local` and are not removed by **Clear**. The OpenAPI export adds `x-sensitive: "<category>"` to marked fields.
 
 ## Screenshots
 
@@ -82,6 +153,8 @@ Security Filters      lib/security-filters.js
 Path Normalizer       lib/normalizer.js
 Schema Inference      lib/schema-inference.js
 OpenAPI Generator     lib/openapi-generator.js
+Fixture Anonymizer    lib/fixture-anonymizer.js
+Sensitive Categories  lib/sensitive-categories.js
 DevTools Panel UI     panel.html + panel.js
 ```
 
@@ -107,11 +180,12 @@ Important: because the UI is an inspection surface, sensitive values may still b
 
 ### What Goes Into The Export
 
-- OpenAPI paths, methods, parameters, and inferred schemas
+- OpenAPI paths, methods, parameter names and types, and inferred schemas
 - Observed response status codes
 - Detected security scheme metadata
+- Fixtures: anonymized bodies as described in [Exports For Models And Tests](#exports-for-models-and-tests)
 
-Jnator sanitizes common sensitive headers and redacts configured sensitive body keys before using payloads for schema inference. Export is schema-oriented, not a raw traffic dump.
+Headers are never exported. The OpenAPI export holds no observed values except the kept codes. What does come from real traffic: hostnames, static path segments (a slug like `/schools/de-regenboog` stays), field names and the kept codes.
 
 ### Replay Model
 
@@ -125,7 +199,7 @@ That means:
 
 ### Practical Limits
 
-- Sensitive field detection is blocklist-based, not perfect classification
+- Sensitive field and safe code detection are rule-based, not perfect classification
 - Non-JSON payloads are only partially understood
 - The tool observes what DevTools exposes; it does not bypass browser security boundaries
 - You should review generated specs before sharing them outside your machine
@@ -135,7 +209,10 @@ That means:
 You can tune filtering and redaction in `lib/security-filters.js`.
 
 - `EXCLUDED_PATTERNS`: ignore analytics, assets, or internal domains
-- `SENSITIVE_BODY_KEYS`: redact organization-specific secret fields before schema inference
+- `SENSITIVE_BODY_KEYS`: fields whose type is not inferred and whose value is `<secret>` in fixtures
+- `SAFE_ENUM_KEY_SUFFIXES`: keys whose short codes are kept as `enum` in the OpenAPI export
+
+Categories and the marker format are defined in `lib/sensitive-categories.js`.
 
 ## Technical Notes
 

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Jnator",
   "description": "Discover. Infer. Map. No cloud. 100% Local.",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

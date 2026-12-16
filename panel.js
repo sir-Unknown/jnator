@@ -10,8 +10,13 @@
 
 import { normalizePath, extractBaseUrl, parseQueryParams } from "./lib/normalizer.js";
 import { inferSchema, mergeSchemas } from "./lib/schema-inference.js";
-import { shouldCapture, sanitizeHeaders, detectAuth, detectQueryAuth, sanitizeBody } from "./lib/security-filters.js";
+import { shouldCapture, sanitizeHeaders, detectAuth, detectQueryAuth } from "./lib/security-filters.js";
 import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
+import { buildFixtures, buildOriginals, createAnonymizer } from "./lib/fixture-anonymizer.js";
+import {
+  CATEGORIES, CATEGORY_BY_ID, childPath, itemPath, emptyRules, parseRules, ruleFor,
+  setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker
+} from "./lib/sensitive-categories.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // State
@@ -54,7 +59,13 @@ const state = {
   endpointFlags: new Map(),
 
   /** @type {Set<string>} active flag color filters (empty = show all) */
-  activeFlagFilter: new Set()
+  activeFlagFilter: new Set(),
+
+  /** Sensitive field categories set in the inspector; persisted in chrome.storage.local */
+  sensitiveRules: emptyRules(),
+
+  /** Also download the original responses with a fixture export; persisted in chrome.storage.local */
+  saveOriginals: false
 };
 
 // Available flag colors
@@ -177,9 +188,7 @@ function processEntry(harEntry) {
   // Infer request body schema
   if (req.postData?.text) {
     try {
-      const body = JSON.parse(req.postData.text);
-      const sanitized = sanitizeBody(body);
-      const schema = inferSchema(sanitized);
+      const schema = inferSchema(JSON.parse(req.postData.text));
       endpoint.requestSchema = endpoint.requestSchema
         ? mergeSchemas(endpoint.requestSchema, schema)
         : schema;
@@ -200,9 +209,7 @@ function processEntry(harEntry) {
     snapshot.responseBody = content;
 
     try {
-      const body = JSON.parse(content);
-      const sanitized = sanitizeBody(body);
-      const schema = inferSchema(sanitized);
+      const schema = inferSchema(JSON.parse(content));
       const respData = endpoint.responses[status];
       respData.schema = respData.schema
         ? mergeSchemas(respData.schema, schema)
@@ -1336,16 +1343,84 @@ $("btnClear").addEventListener("click", () => {
   showToast("All data cleared");
 });
 
+/** Endpoints of servers that are not hidden. */
+function getVisibleEndpoints() {
+  return new Map(
+    [...state.endpoints].filter(([, ep]) => !state.hiddenServers.has(ep.baseUrl))
+  );
+}
+
+function getSelectedEndpoints() {
+  return new Map(
+    [...state.endpoints].filter(([key]) => state.selectedForExport.has(key))
+  );
+}
+
+function downloadJson(data, filename) {
+  const json = JSON.stringify(data, null, 2);
+  const blob = new Blob([json], { type: "application/json" });
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = blobUrl;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+}
+
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Download anonymized fixtures for the given endpoints, and with the
+ * originals option the unmodified responses in a separate file.
+ *
+ * @param {Map<string, object>} endpoints
+ * @param {string} name - File name without extension, e.g. "jnator-2026-01-31"
+ * @returns {boolean} Whether a file was written
+ */
+function exportFixtures(endpoints, name) {
+  const doc = buildFixtures(endpoints, { rules: state.sensitiveRules });
+  if (doc.fixtures.length === 0) {
+    showToast("No JSON responses captured for these endpoints");
+    return false;
+  }
+  downloadJson(doc, `${name}.fixtures.json`);
+
+  if (state.saveOriginals) {
+    downloadJson(buildOriginals(endpoints), `${name}.original.json`);
+    showToast(`Exported ${doc.fixtures.length} fixtures + original responses (contains real data)`);
+  } else {
+    showToast(`Exported ${doc.fixtures.length} anonymized fixtures`);
+  }
+  showExportWarning();
+  return true;
+}
+
+const SAVE_ORIGINALS_STORAGE_KEY = "saveOriginals";
+
+$("optSaveOriginals").addEventListener("change", (e) => {
+  state.saveOriginals = e.target.checked;
+  chrome.storage.local.set({ [SAVE_ORIGINALS_STORAGE_KEY]: state.saveOriginals }).catch(err => {
+    console.error("[Jnator] Saving option failed:", err);
+  });
+});
+
+chrome.storage.local.get(SAVE_ORIGINALS_STORAGE_KEY).then(stored => {
+  state.saveOriginals = stored[SAVE_ORIGINALS_STORAGE_KEY] === true;
+  $("optSaveOriginals").checked = state.saveOriginals;
+}).catch(err => console.error("[Jnator] Loading option failed:", err));
+
 $("btnExport").addEventListener("click", () => {
   if (state.endpoints.size === 0) {
     showToast("No endpoints to export");
     return;
   }
 
-  // Exclude hidden servers from export
-  const visibleEndpoints = new Map(
-    [...state.endpoints].filter(([, ep]) => !state.hiddenServers.has(ep.baseUrl))
-  );
+  const visibleEndpoints = getVisibleEndpoints();
 
   const visibleServers = {};
   for (const [url, count] of state.servers) {
@@ -1355,7 +1430,8 @@ $("btnExport").addEventListener("click", () => {
   const spec = generateSpec({
     endpoints: visibleEndpoints,
     servers: visibleServers,
-    securitySchemes: state.securitySchemes
+    securitySchemes: state.securitySchemes,
+    rules: state.sensitiveRules
   });
 
   const validation = validateSpec(spec);
@@ -1363,19 +1439,17 @@ $("btnExport").addEventListener("click", () => {
     console.warn("[Jnator] Spec warnings:", validation.errors);
   }
 
-  const json = JSON.stringify(spec, null, 2);
-  const blob = new Blob([json], { type: "application/json" });
-  const blobUrl = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = blobUrl;
-  a.download = `jnator-${new Date().toISOString().slice(0, 10)}.openapi.json`;
-  a.style.display = "none";
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  downloadJson(spec, `jnator-${today()}.openapi.json`);
   showToast(`Exported ${visibleEndpoints.size} endpoints`);
   showExportWarning();
+});
+
+$("btnExportFixtures").addEventListener("click", () => {
+  if (state.endpoints.size === 0) {
+    showToast("No endpoints to export");
+    return;
+  }
+  exportFixtures(getVisibleEndpoints(), `jnator-${today()}`);
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1399,6 +1473,7 @@ function updateSelectBar() {
   const count = state.selectedForExport.size;
   $("selectCount").textContent = `${count} selected`;
   $("selectExportBtn").disabled = count === 0;
+  $("selectFixturesBtn").disabled = count === 0;
 }
 
 $("btnSelectExport").addEventListener("click", () => {
@@ -1431,9 +1506,7 @@ $("selectExportBtn").addEventListener("click", () => {
   }
 
   try {
-    const selectedEndpoints = new Map(
-      [...state.endpoints].filter(([key]) => state.selectedForExport.has(key))
-    );
+    const selectedEndpoints = getSelectedEndpoints();
 
     if (selectedEndpoints.size === 0) {
       showToast("No matching endpoints found");
@@ -1449,20 +1522,11 @@ $("selectExportBtn").addEventListener("click", () => {
     const spec = generateSpec({
       endpoints: selectedEndpoints,
       servers: selectedServers,
-      securitySchemes: state.securitySchemes
+      securitySchemes: state.securitySchemes,
+      rules: state.sensitiveRules
     });
 
-    const json = JSON.stringify(spec, null, 2);
-    const blob = new Blob([json], { type: "application/json" });
-    const blobUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = blobUrl;
-    a.download = `jnator-selected-${new Date().toISOString().slice(0, 10)}.openapi.json`;
-    a.style.display = "none";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    downloadJson(spec, `jnator-selected-${today()}.openapi.json`);
     showToast(`Exported ${selectedEndpoints.size} of ${state.endpoints.size} endpoints`);
     showExportWarning();
   } catch (err) {
@@ -1472,6 +1536,22 @@ $("selectExportBtn").addEventListener("click", () => {
 
   // Exit select mode after export
   toggleSelectMode(false);
+});
+
+$("selectFixturesBtn").addEventListener("click", () => {
+  if (state.selectedForExport.size === 0) {
+    showToast("No endpoints selected");
+    return;
+  }
+
+  try {
+    if (exportFixtures(getSelectedEndpoints(), `jnator-selected-${today()}`)) {
+      toggleSelectMode(false);
+    }
+  } catch (err) {
+    console.error("[Jnator] Fixture export failed:", err);
+    showToast("Export failed — check console");
+  }
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1698,6 +1778,7 @@ function openInspector(endpointKey) {
 }
 
 function closeInspector() {
+  closeSensitivePicker();
   $inspOverlay.classList.remove("open");
   _inspKey = null;
 }
@@ -1884,15 +1965,200 @@ function renderInspResponse(ep, snap) {
   const respSnap = snap || [...ep.snapshots].reverse().find(s => String(s.responseStatus) === primaryStatus);
 
   if (respSnap?.responseBody) {
-    let display = respSnap.responseBody;
-    try { display = JSON.stringify(JSON.parse(display), null, 2); } catch {}
-    html += `<pre class="insp-pre" id="inspRespBody">${escHtml(display)}</pre>`;
+    let parsed;
+    try { parsed = JSON.parse(respSnap.responseBody); } catch { parsed = undefined; }
+
+    if (parsed === undefined) {
+      html += `<pre class="insp-pre" id="inspRespBody">${escHtml(respSnap.responseBody)}</pre>`;
+    } else {
+      html += `<div class="sens-hint">Click a value to give it a category. Fixtures replace every value by its type (<code>&lt;str:8&gt;</code>, <code>&lt;int&gt;</code>); a category is appended (<code>&lt;str:8:name&gt;</code>), OpenAPI gets <code>x-sensitive</code>.</div>`;
+      html += `<pre class="insp-pre" id="inspRespBody">${jsonTreeHtml(parsed, "", "", 0, state.sensitiveRules.fields[_inspKey])}</pre>`;
+    }
   } else {
     html += `<pre class="insp-pre" id="inspRespBody"><span style="color:var(--text-muted)">Response body not yet captured (will appear on next request)</span></pre>`;
   }
 
+  html += renderSensitiveRulesList();
   return html;
 }
+
+// ─── Sensitive field marking ─────────────────────────────────────
+
+const RULES_STORAGE_KEY = "sensitiveRules";
+const ESC_CHARS = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const escText = (s) => String(s).replace(/[&<>"']/g, c => ESC_CHARS[c]);
+
+/**
+ * JSON as HTML laid out like JSON.stringify(value, null, 2), with every
+ * primitive in a clickable span carrying its field path and key.
+ */
+function jsonTreeHtml(value, path, key, indent, fieldRules) {
+  if (value === null || typeof value !== "object") {
+    const rule = ruleFor(state.sensitiveRules, fieldRules, path, key);
+    const type = value === null ? "null" : typeof value;
+    const mark = rule
+      ? ` data-cat="${escText(rule.id)}" data-scope="${rule.scope}"`
+      : "";
+    return `<span class="jv jv-${type}" data-path="${escText(path)}" data-key="${escText(key)}"${mark}>${escText(JSON.stringify(value))}</span>`;
+  }
+
+  const pad = "  ".repeat(indent + 1);
+  const end = "  ".repeat(indent);
+
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    const items = value.map(item => pad + jsonTreeHtml(item, itemPath(path), key, indent + 1, fieldRules));
+    return `[\n${items.join(",\n")}\n${end}]`;
+  }
+
+  const entries = Object.entries(value);
+  if (entries.length === 0) return "{}";
+  const lines = entries.map(([k, v]) => {
+    const childKey = childPath("", k) === "*" ? "" : k;
+    return `${pad}<span class="jk">${escText(JSON.stringify(k))}</span>: ` +
+      jsonTreeHtml(v, childPath(path, k), childKey, indent + 1, fieldRules);
+  });
+  return `{\n${lines.join(",\n")}\n${end}}`;
+}
+
+function renderSensitiveRulesList() {
+  const fieldRules = state.sensitiveRules.fields[_inspKey] || {};
+  const fieldEntries = Object.entries(fieldRules);
+  const keyEntries = Object.entries(state.sensitiveRules.keys);
+  if (fieldEntries.length === 0 && keyEntries.length === 0) return "";
+
+  const label = (id) => escText(CATEGORY_BY_ID.get(id).label);
+  let html = `<div class="insp-section" style="margin-top:12px">
+    <div class="insp-section-title">Sensitive fields</div>
+    <table class="insp-header-table">`;
+  for (const [path, id] of fieldEntries) {
+    html += `<tr><td>${escText(path || "(root)")}</td><td>${label(id)} — this endpoint
+      <button class="insp-reveal-btn" data-remove-field="${escText(path)}" title="Remove mark">✕</button></td></tr>`;
+  }
+  for (const [key, id] of keyEntries) {
+    html += `<tr><td>every "${escText(key)}"</td><td>${label(id)} — all endpoints
+      <button class="insp-reveal-btn" data-remove-key="${escText(key)}" title="Remove mark">✕</button></td></tr>`;
+  }
+  html += `</table></div>`;
+  return html;
+}
+
+function saveSensitiveRules() {
+  // Plain objects for storage; the in-memory maps have no prototype
+  const plain = JSON.parse(JSON.stringify(state.sensitiveRules));
+  chrome.storage.local.set({ [RULES_STORAGE_KEY]: plain }).catch(err => {
+    console.error("[Jnator] Saving sensitive fields failed:", err);
+  });
+}
+
+function sensitiveRulesChanged() {
+  saveSensitiveRules();
+  closeSensitivePicker();
+  if (_inspKey && _inspTab === "response") renderInspectorTab("response");
+}
+
+chrome.storage.local.get(RULES_STORAGE_KEY).then(stored => {
+  state.sensitiveRules = parseRules(stored[RULES_STORAGE_KEY]);
+  if (_inspKey && _inspTab === "response") renderInspectorTab("response");
+}).catch(err => console.error("[Jnator] Loading sensitive fields failed:", err));
+
+const $sensPicker = $("sensitivePicker");
+/** @type {{ path: string, key: string }|null} */
+let _sensTarget = null;
+
+function openSensitivePicker(span) {
+  const ep = state.endpoints.get(_inspKey);
+  if (!ep) return;
+
+  let value;
+  try { value = JSON.parse(span.textContent); } catch { return; }
+
+  const path = span.dataset.path;
+  const key = span.dataset.key;
+  const rule = ruleFor(state.sensitiveRules, state.sensitiveRules.fields[_inspKey], path, key);
+  const automatic = createAnonymizer().anonymizeValue(value, key);
+
+  let html = `<div class="sens-picker-title">${escText(path || "(root)")}</div>
+    <div class="sens-picker-auto">Without a mark: <code>${escText(JSON.stringify(automatic))}</code></div>
+    <label class="sens-picker-scope"><input type="checkbox" id="sensScopeKey"
+      ${rule?.scope === "key" ? "checked" : ""} ${key ? "" : "disabled"}>
+      Every "${escText(key || "—")}" field on all endpoints</label>
+    <div class="sens-picker-list">`;
+  for (const c of CATEGORIES) {
+    const active = rule?.id === c.id ? " active" : "";
+    const marker = c.id === "keep" ? "real value" : typeMarker(value, c.id);
+    html += `<button class="sens-cat${active}" data-cat="${c.id}">${escText(c.label)}<code>${escText(String(marker))}</code></button>`;
+  }
+  html += `</div>`;
+  if (rule) html += `<button class="sens-cat sens-remove" data-remove>Remove mark</button>`;
+
+  $sensPicker.innerHTML = html;
+  $sensPicker.classList.add("open");
+  _sensTarget = { path, key };
+
+  // Below the value, kept inside the window
+  const rect = span.getBoundingClientRect();
+  const { offsetWidth: w, offsetHeight: h } = $sensPicker;
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - w - 8));
+  const top = rect.bottom + 4 + h > window.innerHeight ? Math.max(8, rect.top - h - 4) : rect.bottom + 4;
+  $sensPicker.style.left = `${left}px`;
+  $sensPicker.style.top = `${top}px`;
+}
+
+function closeSensitivePicker() {
+  $sensPicker.classList.remove("open");
+  $sensPicker.innerHTML = "";
+  _sensTarget = null;
+}
+
+$sensPicker.addEventListener("click", (e) => {
+  if (!_sensTarget) return;
+  const { path, key } = _sensTarget;
+  const rules = state.sensitiveRules;
+
+  const catBtn = e.target.closest("[data-cat]");
+  if (catBtn) {
+    if ($("sensScopeKey").checked && key) {
+      setKeyRule(rules, key, catBtn.dataset.cat);
+      deleteFieldRule(rules, _inspKey, path); // a field rule would hide the key rule here
+    } else {
+      setFieldRule(rules, _inspKey, path, catBtn.dataset.cat);
+    }
+    sensitiveRulesChanged();
+    return;
+  }
+
+  if (e.target.closest("[data-remove]")) {
+    const rule = ruleFor(rules, rules.fields[_inspKey], path, key);
+    if (rule?.scope === "field") deleteFieldRule(rules, _inspKey, path);
+    else if (rule?.scope === "key") deleteKeyRule(rules, key);
+    sensitiveRulesChanged();
+  }
+});
+
+$inspContent.addEventListener("click", (e) => {
+  const removeField = e.target.closest("[data-remove-field]");
+  if (removeField) {
+    deleteFieldRule(state.sensitiveRules, _inspKey, removeField.dataset.removeField);
+    sensitiveRulesChanged();
+    return;
+  }
+  const removeKey = e.target.closest("[data-remove-key]");
+  if (removeKey) {
+    deleteKeyRule(state.sensitiveRules, removeKey.dataset.removeKey);
+    sensitiveRulesChanged();
+    return;
+  }
+  const valueSpan = e.target.closest("#inspRespBody .jv");
+  if (valueSpan) {
+    e.stopPropagation();
+    openSensitivePicker(valueSpan);
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (_sensTarget && !e.target.closest("#sensitivePicker")) closeSensitivePicker();
+});
 
 function renderInspSchema(ep) {
   let html = "";
@@ -1955,9 +2221,10 @@ function bindInspSearch() {
   const nextBtn = $("inspSearchNext");
   if (!input || !bodyEl) return;
 
-  // Store original text
-  if (!bodyEl._originalText) {
+  // Store original text and markup (clearing the search restores the markup)
+  if (bodyEl._originalText === undefined) {
     bodyEl._originalText = bodyEl.textContent;
+    bodyEl._originalHTML = bodyEl.innerHTML;
   }
 
   // If there was a previous search, re-apply
@@ -2014,7 +2281,9 @@ $("inspTabs").addEventListener("click", (e) => {
 // Inspector close
 $("inspClose").addEventListener("click", closeInspector);
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && $inspOverlay.classList.contains("open")) closeInspector();
+  if (e.key !== "Escape" || !$inspOverlay.classList.contains("open")) return;
+  if (_sensTarget) closeSensitivePicker();
+  else closeInspector();
 });
 
 // Inspector backdrop click to close
