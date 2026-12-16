@@ -83,7 +83,7 @@ Tick **+ originals** next to **↓ Fixtures** to also save the unmodified respon
 
 ### Marking Sensitive Fields
 
-In the inspector's **Response** tab, click a value to give it a category. The category is appended to the marker, so you can see what the value was: `<str:10:name>`, `<int:id>`.
+In the inspector's **Response** or **Payload** tab, click a value to give it a category. The category is appended to the marker, so you can see what the value was: `<str:10:name>`, `<int:id>`. When an endpoint returned several status codes, click a status chip above the response to see and mark the latest response with that status.
 
 | Category | Example marker |
 | --- | --- |
@@ -101,7 +101,9 @@ In the inspector's **Response** tab, click a value to give it a category. The ca
 | Secret / token | `<secret>` |
 | Not sensitive (keep value) | the real value |
 
-A mark applies to that field path on that endpoint (`values[].author.displayName`), or, with **Every "…" field on all endpoints**, to every field with that name in requests, responses and query strings. Use **Not sensitive** for codes a test needs, such as a `type` or `status`. The picker shows the marker for each category and the marker without a mark. Marks are listed under the response, persist in `chrome.storage.local` and are not removed by **Clear**. The OpenAPI export adds `x-sensitive: "<category>"` to marked fields.
+A mark applies to that field path in that endpoint's response or request body (`values[].author.displayName`), or, with **Every "…" field on all endpoints**, to every field with that name in requests, responses and query strings. Form-encoded request bodies are shown and marked as fields. Use **Not sensitive** for codes a test needs, such as a `type` or `status`. The picker shows the marker for each category and the marker without a mark. The OpenAPI export adds `x-sensitive: "<category>"` to marked fields.
+
+Marks are listed under the body, persist in `chrome.storage.local` and are not removed by **Clear**. **↓ Export marks** downloads all marks as `jnator-sensitive-fields-<date>.json`; **↑ Import marks** adds the marks from such a file, replacing marks for the same field. The file holds endpoint paths, field names and categories, no values.
 
 ## Screenshots
 
@@ -145,7 +147,7 @@ A mark applies to that field path on that endpoint (`values[].author.displayName
 - **Only while DevTools is open.** There is no background capture: capture runs in the panel through `chrome.devtools.network.onRequestFinished`, which only fires while DevTools is open.
 - **After you open the Jnator tab once.** Chrome loads the panel the first time you select it. From then on it keeps capturing while you use other DevTools tabs (Elements, Network, Console), as long as DevTools stays open.
 - **Only the inspected browser tab.** Other tabs are not captured.
-- **No retroactive capture.** Requests made before the panel loaded are missing. Open DevTools and the Jnator tab first, then reload the page or sign in.
+- **Earlier requests from the Network panel.** When the panel loads, Jnator imports the requests DevTools already recorded since it was opened (`chrome.devtools.network.getHAR()`). Requests made before DevTools opened are missing: open DevTools first, then reload the page or sign in.
 - **Lost when DevTools closes.** Captured endpoints and responses live in memory only; export before you close DevTools. Sensitive field marks and the **+ originals** choice are kept in `chrome.storage.local`.
 
 ## Architecture
@@ -230,6 +232,16 @@ Categories and the marker format are defined in `lib/sensitive-categories.js`.
 - Single declared permission: `storage`
 - Zero npm dependencies
 - Pure HTML, CSS, and JavaScript
+
+## Development
+
+The library code in `lib/` has tests for the privacy guarantees of the exports. They need Node.js 22 or newer and no packages:
+
+```sh
+node --test
+```
+
+The same tests run on every push and pull request (`.github/workflows/test.yml`).
 
 ## Project Status
 

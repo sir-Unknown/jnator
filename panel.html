@@ -476,22 +476,25 @@
     /* Sensitive field marking (inspector response) */
     .sens-hint { font-size: 11px; color: var(--text-muted); margin-bottom: 6px; }
     .sens-hint code { font-family: var(--mono); color: var(--text-secondary); }
-    #inspRespBody .jk { color: #6cb4ee; }
-    #inspRespBody .jv { cursor: pointer; border-radius: 2px; }
-    #inspRespBody .jv:hover { background: var(--accent-glow); outline: 1px solid var(--accent-dim); }
-    #inspRespBody .jv-string { color: #49cc90; }
-    #inspRespBody .jv-number { color: #fca130; }
-    #inspRespBody .jv-boolean { color: #ff6b6b; }
-    #inspRespBody .jv-null { color: var(--text-muted); }
-    #inspRespBody .jv[data-cat] { background: rgba(255, 217, 61, 0.12); text-decoration: underline wavy var(--warning); }
-    #inspRespBody .jv[data-cat]::after {
+    .json-tree .jk { color: #6cb4ee; }
+    .json-tree .jv { cursor: pointer; border-radius: 2px; }
+    .json-tree .jv:hover { background: var(--accent-glow); outline: 1px solid var(--accent-dim); }
+    .json-tree .jv-string { color: #49cc90; }
+    .json-tree .jv-number { color: #fca130; }
+    .json-tree .jv-boolean { color: #ff6b6b; }
+    .json-tree .jv-null { color: var(--text-muted); }
+    .json-tree .jv[data-cat] { background: rgba(255, 217, 61, 0.12); text-decoration: underline wavy var(--warning); }
+    .json-tree .jv[data-cat]::after {
       content: attr(data-cat); margin-left: 6px; padding: 0 4px; border-radius: 3px; text-transform: uppercase;
       font-size: 9px; font-weight: 700; letter-spacing: 0.4px; vertical-align: 1px;
       color: #000; background: var(--warning); text-decoration: none; display: inline-block;
     }
-    #inspRespBody .jv[data-scope="key"]::after { background: transparent; color: var(--warning); outline: 1px dashed var(--warning); }
-    #inspRespBody .jv[data-cat="keep"] { background: none; text-decoration: none; }
-    #inspRespBody .jv[data-cat="keep"]::after { background: var(--accent); }
+    .json-tree .jv[data-scope="key"]::after { background: transparent; color: var(--warning); outline: 1px dashed var(--warning); }
+    .json-tree .jv[data-cat="keep"] { background: none; text-decoration: none; }
+    .json-tree .jv[data-cat="keep"]::after { background: var(--accent); }
+    .sens-actions { float: right; display: inline-flex; gap: 6px; text-transform: none; letter-spacing: 0; }
+    .sens-actions .btn { font-size: 10px; padding: 1px 8px; }
+    .response-status.resp-chip-active { outline: 1px solid currentColor; outline-offset: 1px; }
 
     .sens-picker {
       display: none; position: fixed; z-index: 999; width: 280px;
@@ -714,6 +717,7 @@
 
   <!-- Sensitive field category picker (floating, above the inspector) -->
   <div class="sens-picker" id="sensitivePicker"></div>
+  <input type="file" id="sensImportFile" accept="application/json,.json" hidden>
 
   <!-- Export warning toast -->
   <div class="export-warning-toast" id="exportWarningToast">

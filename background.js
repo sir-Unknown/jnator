@@ -14,7 +14,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "ping") {
-    sendResponse({ status: "ok", version: "1.4.0" });
+    sendResponse({ status: "ok", version: chrome.runtime.getManifest().version });
   }
   return true;
 });

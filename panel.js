@@ -12,10 +12,10 @@ import { normalizePath, extractBaseUrl, parseQueryParams } from "./lib/normalize
 import { inferSchema, mergeSchemas } from "./lib/schema-inference.js";
 import { shouldCapture, sanitizeHeaders, detectAuth, detectQueryAuth } from "./lib/security-filters.js";
 import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
-import { buildFixtures, buildOriginals, createAnonymizer } from "./lib/fixture-anonymizer.js";
+import { buildFixtures, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/fixture-anonymizer.js";
 import {
-  CATEGORIES, CATEGORY_BY_ID, childPath, itemPath, emptyRules, parseRules, ruleFor,
-  setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker
+  CATEGORIES, CATEGORY_BY_ID, childPath, itemPath, emptyRules, parseRules, mergeRules, ruleFor,
+  fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker
 } from "./lib/sensitive-categories.js";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -97,17 +97,45 @@ const SENSITIVE_HEADER_NAMES = new Set([
 // Network Capture
 // ═══════════════════════════════════════════════════════════════════
 
+/** Identity of a HAR entry, to skip entries seen both live and in the getHAR import. */
+const harEntryId = (e) => `${e.startedDateTime} ${e.request?.method} ${e.request?.url}`;
+
+/** Live entries that arrived before the getHAR import finished; null afterwards. */
+let liveBeforeImport = new Set();
+
 chrome.devtools.network.onRequestFinished.addListener((harEntry) => {
+  liveBeforeImport?.add(harEntryId(harEntry));
   if (!state.capturing) return;
   if (!shouldCapture(harEntry)) return;
 
   state.requestCount++;
-  processEntry(harEntry);
+  processEntry(harEntry, Date.now());
   updateStats();
   renderEndpointList();
 });
 
-function processEntry(harEntry) {
+// Requests DevTools recorded before this panel loaded (the Network panel's
+// list since DevTools opened). Their entries carry getContent like live ones.
+chrome.devtools.network.getHAR((harLog) => {
+  let imported = 0;
+  if (state.capturing) {
+    for (const harEntry of harLog?.entries || []) {
+      if (liveBeforeImport.has(harEntryId(harEntry)) || !shouldCapture(harEntry)) continue;
+      state.requestCount++;
+      processEntry(harEntry, Date.parse(harEntry.startedDateTime) || Date.now());
+      imported++;
+    }
+  }
+  liveBeforeImport = null;
+
+  if (imported > 0) {
+    updateStats();
+    renderEndpointList();
+    showToast(`Imported ${imported} earlier request${imported === 1 ? "" : "s"}`);
+  }
+});
+
+function processEntry(harEntry, timestamp) {
   const req = harEntry.request;
   const res = harEntry.response;
 
@@ -170,7 +198,7 @@ function processEntry(harEntry) {
     responseHeaders: res.headers || [],
     responseBody: null, // filled async below
     responseSize: res.content?.size || 0,
-    timestamp: Date.now()
+    timestamp
   };
   endpoint.snapshots.push(snapshot);
   if (endpoint.snapshots.length > 20) endpoint.snapshots.shift();
@@ -1737,6 +1765,8 @@ const $inspContent = $("inspContent");
 let _inspKey = null;
 let _inspTab = "headers";
 let _inspSearchText = "";
+/** Status code whose latest response the Response tab shows; null = latest snapshot */
+let _inspRespStatus = null;
 
 function openInspector(endpointKey) {
   const ep = state.endpoints.get(endpointKey);
@@ -1745,6 +1775,7 @@ function openInspector(endpointKey) {
   _inspKey = endpointKey;
   _inspTab = "headers";
   _inspSearchText = "";
+  _inspRespStatus = null;
 
   // Title bar
   const latestSnap = ep.snapshots.length > 0 ? ep.snapshots[ep.snapshots.length - 1] : null;
@@ -1912,12 +1943,20 @@ function renderInspPayload(ep, snap) {
   html += `<div id="inspPayloadContent">`;
 
   if (snap?.body) {
-    let display = snap.body;
-    try { display = JSON.stringify(JSON.parse(display), null, 2); } catch {}
-    html += `<div class="insp-section">
-      <div class="insp-section-title">Request Body</div>
-      <pre class="insp-pre">${escHtml(display)}</pre>
-    </div>`;
+    const request = parseRequestBody(snap);
+    const parsed = "json" in request ? request.json : request.form;
+    if (parsed !== undefined) {
+      html += `<div class="insp-section">
+        <div class="insp-section-title">Request Body${request.form ? " (form fields)" : ""}</div>
+        ${SENS_HINT}
+        <pre class="insp-pre json-tree" data-where="request">${jsonTreeHtml(parsed, "", "", 0, fieldRulesFor(state.sensitiveRules, "request", _inspKey))}</pre>
+      </div>`;
+    } else {
+      html += `<div class="insp-section">
+        <div class="insp-section-title">Request Body</div>
+        <pre class="insp-pre">${escHtml(snap.body)}</pre>
+      </div>`;
+    }
   } else {
     html += `<div class="insp-section"><span style="color:var(--text-muted)">No request body captured for this endpoint.</span></div>`;
   }
@@ -1934,6 +1973,7 @@ function renderInspPayload(ep, snap) {
   }
 
   html += `</div>`;
+  html += renderSensitiveRulesList();
   return html;
 }
 
@@ -1948,21 +1988,20 @@ function renderInspResponse(ep, snap) {
     <span class="insp-search-count" id="inspSearchCount"></span>
   </div>`;
 
-  // Get latest response body for each status
+  // One chip per observed status code; a chip shows the latest response with that status
   const statusCodes = Object.keys(ep.responses).sort();
+  const shownStatus = _inspRespStatus ?? (snap ? String(snap.responseStatus) : statusCodes[0]);
 
   if (statusCodes.length > 1) {
     html += `<div style="margin-bottom:8px">`;
     for (const status of statusCodes) {
-      const cls = `s${status[0]}xx`;
-      html += `<span class="response-status ${cls}" style="cursor:pointer;font-size:10px" data-resp-status="${status}">${status}</span> `;
+      const cls = `s${status[0]}xx${status === shownStatus ? " resp-chip-active" : ""}`;
+      html += `<span class="response-status ${cls}" style="cursor:pointer;font-size:10px" data-resp-status="${status}" title="Show the latest ${status} response">${status}</span> `;
     }
     html += `</div>`;
   }
 
-  // Show the latest response body (primary status)
-  const primaryStatus = snap ? String(snap.responseStatus) : statusCodes[0];
-  const respSnap = snap || [...ep.snapshots].reverse().find(s => String(s.responseStatus) === primaryStatus);
+  const respSnap = [...ep.snapshots].reverse().find(s => String(s.responseStatus) === shownStatus);
 
   if (respSnap?.responseBody) {
     let parsed;
@@ -1971,11 +2010,13 @@ function renderInspResponse(ep, snap) {
     if (parsed === undefined) {
       html += `<pre class="insp-pre" id="inspRespBody">${escHtml(respSnap.responseBody)}</pre>`;
     } else {
-      html += `<div class="sens-hint">Click a value to give it a category. Fixtures replace every value by its type (<code>&lt;str:8&gt;</code>, <code>&lt;int&gt;</code>); a category is appended (<code>&lt;str:8:name&gt;</code>), OpenAPI gets <code>x-sensitive</code>.</div>`;
-      html += `<pre class="insp-pre" id="inspRespBody">${jsonTreeHtml(parsed, "", "", 0, state.sensitiveRules.fields[_inspKey])}</pre>`;
+      html += SENS_HINT;
+      html += `<pre class="insp-pre json-tree" id="inspRespBody" data-where="response">${jsonTreeHtml(parsed, "", "", 0, fieldRulesFor(state.sensitiveRules, "response", _inspKey))}</pre>`;
     }
-  } else {
+  } else if (respSnap) {
     html += `<pre class="insp-pre" id="inspRespBody"><span style="color:var(--text-muted)">Response body not yet captured (will appear on next request)</span></pre>`;
+  } else {
+    html += `<pre class="insp-pre" id="inspRespBody"><span style="color:var(--text-muted)">No ${escHtml(shownStatus ?? "")} response kept (only the last 20 requests per endpoint are kept)</span></pre>`;
   }
 
   html += renderSensitiveRulesList();
@@ -1987,6 +2028,8 @@ function renderInspResponse(ep, snap) {
 const RULES_STORAGE_KEY = "sensitiveRules";
 const ESC_CHARS = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escText = (s) => String(s).replace(/[&<>"']/g, c => ESC_CHARS[c]);
+
+const SENS_HINT = `<div class="sens-hint">Click a value to give it a category. Fixtures replace every value by its type (<code>&lt;str:8&gt;</code>, <code>&lt;int&gt;</code>); a category is appended (<code>&lt;str:8:name&gt;</code>), OpenAPI gets <code>x-sensitive</code>.</div>`;
 
 /**
  * JSON as HTML laid out like JSON.stringify(value, null, 2), with every
@@ -2021,27 +2064,62 @@ function jsonTreeHtml(value, path, key, indent, fieldRules) {
   return `{\n${lines.join(",\n")}\n${end}}`;
 }
 
+/** Marks of this endpoint (request and response) and all key marks, with export/import. */
 function renderSensitiveRulesList() {
-  const fieldRules = state.sensitiveRules.fields[_inspKey] || {};
-  const fieldEntries = Object.entries(fieldRules);
-  const keyEntries = Object.entries(state.sensitiveRules.keys);
-  if (fieldEntries.length === 0 && keyEntries.length === 0) return "";
-
+  const rules = state.sensitiveRules;
   const label = (id) => escText(CATEGORY_BY_ID.get(id).label);
-  let html = `<div class="insp-section" style="margin-top:12px">
-    <div class="insp-section-title">Sensitive fields</div>
-    <table class="insp-header-table">`;
-  for (const [path, id] of fieldEntries) {
-    html += `<tr><td>${escText(path || "(root)")}</td><td>${label(id)} — this endpoint
-      <button class="insp-reveal-btn" data-remove-field="${escText(path)}" title="Remove mark">✕</button></td></tr>`;
+  let rows = "";
+
+  for (const where of ["response", "request"]) {
+    for (const [path, id] of Object.entries(fieldRulesFor(rules, where, _inspKey) || {})) {
+      rows += `<tr><td>${where}: ${escText(path || "(root)")}</td><td>${label(id)} — this endpoint
+        <button class="insp-reveal-btn" data-remove-field="${escText(path)}" data-where="${where}" title="Remove mark">✕</button></td></tr>`;
+    }
   }
-  for (const [key, id] of keyEntries) {
-    html += `<tr><td>every "${escText(key)}"</td><td>${label(id)} — all endpoints
+  for (const [key, id] of Object.entries(rules.keys)) {
+    rows += `<tr><td>every "${escText(key)}"</td><td>${label(id)} — all endpoints
       <button class="insp-reveal-btn" data-remove-key="${escText(key)}" title="Remove mark">✕</button></td></tr>`;
   }
-  html += `</table></div>`;
-  return html;
+
+  return `<div class="insp-section" style="margin-top:12px">
+    <div class="insp-section-title">Sensitive fields
+      <span class="sens-actions">
+        <button class="btn btn-sm" data-sens-action="export" title="Download all marks as JSON">↓ Export marks</button>
+        <button class="btn btn-sm" data-sens-action="import" title="Add marks from a JSON file">↑ Import marks</button>
+      </span>
+    </div>
+    ${rows
+      ? `<table class="insp-header-table">${rows}</table>`
+      : `<span style="color:var(--text-muted)">No marks for this endpoint yet.</span>`}
+  </div>`;
 }
+
+function exportSensitiveRules() {
+  const plain = JSON.parse(JSON.stringify(state.sensitiveRules));
+  downloadJson({ generator: "Jnator sensitive fields", ...plain }, `jnator-sensitive-fields-${today()}.json`);
+  showToast("Exported marks");
+}
+
+const $sensImportFile = $("sensImportFile");
+
+$sensImportFile.addEventListener("change", async () => {
+  const file = $sensImportFile.files[0];
+  $sensImportFile.value = "";
+  if (!file) return;
+
+  let data;
+  try { data = JSON.parse(await file.text()); } catch {
+    showToast("Not a JSON file");
+    return;
+  }
+  const count = mergeRules(state.sensitiveRules, data);
+  if (count === 0) {
+    showToast("No marks found in this file");
+    return;
+  }
+  sensitiveRulesChanged();
+  showToast(`Imported ${count} mark${count === 1 ? "" : "s"}`);
+});
 
 function saveSensitiveRules() {
   // Plain objects for storage; the in-memory maps have no prototype
@@ -2051,19 +2129,24 @@ function saveSensitiveRules() {
   });
 }
 
+/** Re-render the open inspector tab when it shows marks. */
+function rerenderMarkedTab() {
+  if (_inspKey && (_inspTab === "response" || _inspTab === "payload")) renderInspectorTab(_inspTab);
+}
+
 function sensitiveRulesChanged() {
   saveSensitiveRules();
   closeSensitivePicker();
-  if (_inspKey && _inspTab === "response") renderInspectorTab("response");
+  rerenderMarkedTab();
 }
 
 chrome.storage.local.get(RULES_STORAGE_KEY).then(stored => {
   state.sensitiveRules = parseRules(stored[RULES_STORAGE_KEY]);
-  if (_inspKey && _inspTab === "response") renderInspectorTab("response");
+  rerenderMarkedTab();
 }).catch(err => console.error("[Jnator] Loading sensitive fields failed:", err));
 
 const $sensPicker = $("sensitivePicker");
-/** @type {{ path: string, key: string }|null} */
+/** @type {{ path: string, key: string, where: import("./lib/sensitive-categories.js").BodyKind }|null} */
 let _sensTarget = null;
 
 function openSensitivePicker(span) {
@@ -2075,10 +2158,11 @@ function openSensitivePicker(span) {
 
   const path = span.dataset.path;
   const key = span.dataset.key;
-  const rule = ruleFor(state.sensitiveRules, state.sensitiveRules.fields[_inspKey], path, key);
+  const where = span.closest("[data-where]").dataset.where;
+  const rule = ruleFor(state.sensitiveRules, fieldRulesFor(state.sensitiveRules, where, _inspKey), path, key);
   const automatic = createAnonymizer().anonymizeValue(value, key);
 
-  let html = `<div class="sens-picker-title">${escText(path || "(root)")}</div>
+  let html = `<div class="sens-picker-title">${where}: ${escText(path || "(root)")}</div>
     <div class="sens-picker-auto">Without a mark: <code>${escText(JSON.stringify(automatic))}</code></div>
     <label class="sens-picker-scope"><input type="checkbox" id="sensScopeKey"
       ${rule?.scope === "key" ? "checked" : ""} ${key ? "" : "disabled"}>
@@ -2094,7 +2178,7 @@ function openSensitivePicker(span) {
 
   $sensPicker.innerHTML = html;
   $sensPicker.classList.add("open");
-  _sensTarget = { path, key };
+  _sensTarget = { path, key, where };
 
   // Below the value, kept inside the window
   const rect = span.getBoundingClientRect();
@@ -2113,33 +2197,45 @@ function closeSensitivePicker() {
 
 $sensPicker.addEventListener("click", (e) => {
   if (!_sensTarget) return;
-  const { path, key } = _sensTarget;
+  const { path, key, where } = _sensTarget;
   const rules = state.sensitiveRules;
 
   const catBtn = e.target.closest("[data-cat]");
   if (catBtn) {
     if ($("sensScopeKey").checked && key) {
       setKeyRule(rules, key, catBtn.dataset.cat);
-      deleteFieldRule(rules, _inspKey, path); // a field rule would hide the key rule here
+      deleteFieldRule(rules, where, _inspKey, path); // a field rule would hide the key rule here
     } else {
-      setFieldRule(rules, _inspKey, path, catBtn.dataset.cat);
+      setFieldRule(rules, where, _inspKey, path, catBtn.dataset.cat);
     }
     sensitiveRulesChanged();
     return;
   }
 
   if (e.target.closest("[data-remove]")) {
-    const rule = ruleFor(rules, rules.fields[_inspKey], path, key);
-    if (rule?.scope === "field") deleteFieldRule(rules, _inspKey, path);
+    const rule = ruleFor(rules, fieldRulesFor(rules, where, _inspKey), path, key);
+    if (rule?.scope === "field") deleteFieldRule(rules, where, _inspKey, path);
     else if (rule?.scope === "key") deleteKeyRule(rules, key);
     sensitiveRulesChanged();
   }
 });
 
 $inspContent.addEventListener("click", (e) => {
+  const statusChip = e.target.closest("[data-resp-status]");
+  if (statusChip) {
+    _inspRespStatus = statusChip.dataset.respStatus;
+    renderInspectorTab("response");
+    return;
+  }
+  const action = e.target.closest("[data-sens-action]");
+  if (action) {
+    if (action.dataset.sensAction === "export") exportSensitiveRules();
+    else $sensImportFile.click();
+    return;
+  }
   const removeField = e.target.closest("[data-remove-field]");
   if (removeField) {
-    deleteFieldRule(state.sensitiveRules, _inspKey, removeField.dataset.removeField);
+    deleteFieldRule(state.sensitiveRules, removeField.dataset.where, _inspKey, removeField.dataset.removeField);
     sensitiveRulesChanged();
     return;
   }
@@ -2149,7 +2245,7 @@ $inspContent.addEventListener("click", (e) => {
     sensitiveRulesChanged();
     return;
   }
-  const valueSpan = e.target.closest("#inspRespBody .jv");
+  const valueSpan = e.target.closest(".json-tree .jv");
   if (valueSpan) {
     e.stopPropagation();
     openSensitivePicker(valueSpan);
