@@ -138,7 +138,15 @@ A mark applies to that field path on that endpoint (`values[].author.displayName
 3. Browse the site normally.
 4. Review captured endpoints in the left panel.
 5. Inspect an endpoint to view headers, payload, response, and inferred schema.
-6. Export all endpoints or a selected subset as OpenAPI JSON.
+6. Export all endpoints or a selected subset as OpenAPI JSON, and fixtures if you need them.
+
+### When Jnator Captures
+
+- **Only while DevTools is open.** There is no background capture: capture runs in the panel through `chrome.devtools.network.onRequestFinished`, which only fires while DevTools is open.
+- **After you open the Jnator tab once.** Chrome loads the panel the first time you select it. From then on it keeps capturing while you use other DevTools tabs (Elements, Network, Console), as long as DevTools stays open.
+- **Only the inspected browser tab.** Other tabs are not captured.
+- **No retroactive capture.** Requests made before the panel loaded are missing. Open DevTools and the Jnator tab first, then reload the page or sign in.
+- **Lost when DevTools closes.** Captured endpoints and responses live in memory only; export before you close DevTools. Sensitive field marks and the **+ originals** choice are kept in `chrome.storage.local`.
 
 ## Architecture
 
