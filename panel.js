@@ -337,6 +337,7 @@ $filter.addEventListener("input", (e) => {
   state.textFilter = e.target.value.toLowerCase().trim();
   renderEndpointList();
   scheduleValueSearch();
+  scheduleSaveViewFilters();
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -511,7 +512,60 @@ $("methodFilters").addEventListener("click", (e) => {
     state.activeFilters.add(method);
   }
   renderEndpointList();
+  saveViewFilters();
 });
+
+// ─── Saved view filters ─────────────────────────────────────────
+// Search text, method filters and hidden domains persist in
+// chrome.storage.local and are restored when the panel opens.
+
+const VIEW_FILTERS_STORAGE_KEY = "viewFilters";
+const ALL_METHODS = [...state.activeFilters];
+let _saveViewFiltersTimer = null;
+
+function saveViewFilters() {
+  clearTimeout(_saveViewFiltersTimer);
+  const filters = {
+    textFilter: $filter.value,
+    methods: [...state.activeFilters],
+    hiddenServers: [...state.hiddenServers]
+  };
+  chrome.storage.local.set({ [VIEW_FILTERS_STORAGE_KEY]: filters }).catch(err => {
+    console.error("[Jnator] Saving filters failed:", err);
+  });
+}
+
+/** Typing saves once it pauses. */
+function scheduleSaveViewFilters() {
+  clearTimeout(_saveViewFiltersTimer);
+  _saveViewFiltersTimer = setTimeout(saveViewFilters, 300);
+}
+
+function applyViewFilters(saved) {
+  if (!saved || typeof saved !== "object") return;
+
+  if (typeof saved.textFilter === "string") {
+    $filter.value = saved.textFilter;
+    state.textFilter = saved.textFilter.toLowerCase().trim();
+  }
+  if (Array.isArray(saved.methods)) {
+    state.activeFilters = new Set(saved.methods.filter(m => ALL_METHODS.includes(m)));
+    $("methodFilters").querySelectorAll(".method-chip").forEach(chip => {
+      chip.classList.toggle("active", state.activeFilters.has(chip.dataset.method));
+    });
+  }
+  if (Array.isArray(saved.hiddenServers)) {
+    state.hiddenServers = new Set(saved.hiddenServers.filter(s => typeof s === "string"));
+  }
+
+  renderEndpointList();
+  renderHiddenServersBar();
+  scheduleValueSearch();
+}
+
+chrome.storage.local.get(VIEW_FILTERS_STORAGE_KEY)
+  .then(stored => applyViewFilters(stored[VIEW_FILTERS_STORAGE_KEY]))
+  .catch(err => console.error("[Jnator] Loading filters failed:", err));
 
 // ═══════════════════════════════════════════════════════════════════
 // Domain Hiding
@@ -519,6 +573,7 @@ $("methodFilters").addEventListener("click", (e) => {
 
 function hideServer(baseUrl) {
   state.hiddenServers.add(baseUrl);
+  saveViewFilters();
   renderEndpointList();
   renderHiddenServersBar();
   showToast(`Hidden: ${baseUrl.replace(/^https?:\/\//, "")}`);
@@ -526,6 +581,7 @@ function hideServer(baseUrl) {
 
 function restoreServer(baseUrl) {
   state.hiddenServers.delete(baseUrl);
+  saveViewFilters();
   renderEndpointList();
   renderHiddenServersBar();
 }
@@ -1532,7 +1588,6 @@ $("btnClear").addEventListener("click", () => {
   state.securitySchemes = {};
   state.requestCount = 0;
   state.selectedKey = null;
-  state.hiddenServers.clear();
   state.logExpanded = false;
   state.logExpandedRows.clear();
   state.selectMode = false;
