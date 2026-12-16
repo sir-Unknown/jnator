@@ -66,9 +66,6 @@ const state = {
   /** Sensitive field categories set by clicking values; in memory only, like all panel state */
   sensitiveRules: emptyRules(),
 
-  /** Also download the original responses with a masked examples export */
-  saveOriginals: false,
-
   /** @type {import("./lib/value-search.js").ValueMatch[]} fields whose value contains the search text */
   valueMatches: [],
   /** @type {Set<string>} endpoint keys with a value match */
@@ -1541,7 +1538,7 @@ $("btnClear").addEventListener("click", () => {
   state.endpointFlags.clear();
   state.activeFlagFilter.clear();
   $selectBar.classList.remove("visible");
-  $("btnSelectExport").textContent = "☐ Select endpoints…";
+  $("btnSelectExport").textContent = "☐ Select endpoints";
   updateStats();
   renderEndpointList();
   renderHiddenServersBar();
@@ -1589,8 +1586,7 @@ function today() {
 }
 
 /**
- * Download masked examples for the given endpoints, and with the
- * originals option the unmodified responses in a separate file.
+ * Download masked responses for the given endpoints.
  *
  * @param {Map<string, object>} endpoints
  * @param {string} name - File name without extension, e.g. "jnator-2026-01-31"
@@ -1599,24 +1595,62 @@ function today() {
 function exportMaskedExamples(endpoints, name) {
   const doc = buildMaskedExamples(endpoints, { rules: state.sensitiveRules });
   if (doc.examples.length === 0) {
-    showToast("No JSON responses captured for these endpoints");
+    showToast("No responses captured for these endpoints");
     return false;
   }
   downloadJson(doc, `${name}.masked.json`);
-
-  if (state.saveOriginals) {
-    downloadJson(buildOriginals(endpoints), `${name}.original.json`);
-    showToast(`Exported ${doc.examples.length} masked examples + original responses (contains real data)`);
-  } else {
-    showToast(`Exported ${doc.examples.length} masked examples`);
-  }
+  showToast(`Saved ${doc.examples.length} masked responses`);
   showExportWarning();
   return true;
 }
 
-$("optSaveOriginals").addEventListener("change", (e) => {
-  state.saveOriginals = e.target.checked;
-});
+/**
+ * Download the original, unredacted requests and responses for the given
+ * endpoints, in the same order as the masked file.
+ *
+ * @param {Map<string, object>} endpoints
+ * @param {string} name - File name without extension
+ * @returns {boolean} Whether a file was written
+ */
+function exportOriginals(endpoints, name) {
+  const doc = buildOriginals(endpoints);
+  if (doc.examples.length === 0) {
+    showToast("No responses captured for these endpoints");
+    return false;
+  }
+  downloadJson(doc, `${name}.original.json`);
+  showToast(`Saved ${doc.examples.length} original requests and responses — real data, do not share`);
+  return true;
+}
+
+/**
+ * Download the API description (OpenAPI) for the given endpoints.
+ * @returns {boolean} Whether a file was written
+ */
+function exportApiDescription(endpoints, name) {
+  if (endpoints.size === 0) {
+    showToast("No endpoints to export");
+    return false;
+  }
+  const servers = {};
+  for (const [, ep] of endpoints) {
+    servers[ep.baseUrl] = state.servers.get(ep.baseUrl) || 1;
+  }
+  const spec = generateSpec({
+    endpoints,
+    servers,
+    securitySchemes: state.securitySchemes,
+    rules: state.sensitiveRules
+  });
+  const validation = validateSpec(spec);
+  if (!validation.valid) {
+    console.warn("[Jnator] Spec warnings:", validation.errors);
+  }
+  downloadJson(spec, `${name}.openapi.json`);
+  showToast(`Saved the API description of ${endpoints.size} endpoint${endpoints.size === 1 ? "" : "s"}`);
+  showExportWarning();
+  return true;
+}
 
 // ─── Export dropdown ────────────────────────────────────────────
 
@@ -1632,10 +1666,41 @@ $exportMenuBtn.addEventListener("click", () => {
   setExportMenu(!$exportMenu.classList.contains("open"));
 });
 
-// Actions close the menu; the originals checkbox keeps it open
+// Choosing an export closes the menu. Capture phase: a selection export
+// disables its own item, so checking after the item's handler ran is too late.
 $exportMenu.addEventListener("click", (e) => {
-  if (e.target.closest("button.menu-item")) setExportMenu(false);
-});
+  if (e.target.closest("button.menu-item:not(:disabled)")) setExportMenu(false);
+}, true);
+
+/** Run an export of all visible endpoints. */
+function exportVisible(exportFn) {
+  if (state.endpoints.size === 0) {
+    showToast("No endpoints to export");
+    return;
+  }
+  exportFn(getVisibleEndpoints(), `jnator-${today()}`);
+}
+
+/** Run an export of the selected endpoints; leaves selection mode once a file is written. */
+function exportSelection(exportFn) {
+  if (state.selectedForExport.size === 0) {
+    showToast("No endpoints selected");
+    return;
+  }
+  try {
+    if (exportFn(getSelectedEndpoints(), `jnator-selected-${today()}`)) toggleSelectMode(false);
+  } catch (err) {
+    console.error("[Jnator] Export of the selection failed:", err);
+    showToast("Export failed — check console");
+  }
+}
+
+$("btnExport").addEventListener("click", () => exportVisible(exportApiDescription));
+$("btnExportMasked").addEventListener("click", () => exportVisible(exportMaskedExamples));
+$("btnExportOriginals").addEventListener("click", () => exportVisible(exportOriginals));
+$("btnExportSelApi").addEventListener("click", () => exportSelection(exportApiDescription));
+$("btnExportSelMasked").addEventListener("click", () => exportSelection(exportMaskedExamples));
+$("btnExportSelOriginals").addEventListener("click", () => exportSelection(exportOriginals));
 
 document.addEventListener("click", (e) => {
   if (!e.target.closest("#exportMenuWrap")) setExportMenu(false);
@@ -1643,44 +1708,6 @@ document.addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $exportMenu.classList.contains("open")) setExportMenu(false);
-});
-
-$("btnExport").addEventListener("click", () => {
-  if (state.endpoints.size === 0) {
-    showToast("No endpoints to export");
-    return;
-  }
-
-  const visibleEndpoints = getVisibleEndpoints();
-
-  const visibleServers = {};
-  for (const [url, count] of state.servers) {
-    if (!state.hiddenServers.has(url)) visibleServers[url] = count;
-  }
-
-  const spec = generateSpec({
-    endpoints: visibleEndpoints,
-    servers: visibleServers,
-    securitySchemes: state.securitySchemes,
-    rules: state.sensitiveRules
-  });
-
-  const validation = validateSpec(spec);
-  if (!validation.valid) {
-    console.warn("[Jnator] Spec warnings:", validation.errors);
-  }
-
-  downloadJson(spec, `jnator-${today()}.openapi.json`);
-  showToast(`Exported ${visibleEndpoints.size} endpoints`);
-  showExportWarning();
-});
-
-$("btnExportMasked").addEventListener("click", () => {
-  if (state.endpoints.size === 0) {
-    showToast("No endpoints to export");
-    return;
-  }
-  exportMaskedExamples(getVisibleEndpoints(), `jnator-${today()}`);
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1695,16 +1722,21 @@ function toggleSelectMode(on) {
     state.selectedForExport.clear();
   }
   $selectBar.classList.toggle("visible", on);
-  $("btnSelectExport").textContent = on ? "✕ Cancel selection" : "☐ Select endpoints…";
+  $("btnSelectExport").textContent = on ? "✕ Cancel selection" : "☐ Select endpoints";
   renderEndpointList();
   updateSelectBar();
 }
 
+/** Selection count in the selection bar, and the selection exports in the Export menu. */
 function updateSelectBar() {
   const count = state.selectedForExport.size;
   $("selectCount").textContent = `${count} selected`;
-  $("selectExportBtn").disabled = count === 0;
-  $("selectMaskedBtn").disabled = count === 0;
+  for (const id of ["btnExportSelApi", "btnExportSelMasked", "btnExportSelOriginals"]) {
+    $(id).disabled = count === 0;
+  }
+  $("selectionMenuHint").textContent = count === 0
+    ? "Use ☐ Select endpoints to pick endpoints"
+    : `${count} endpoint${count === 1 ? "" : "s"} selected`;
 }
 
 $("btnSelectExport").addEventListener("click", () => {
@@ -1730,60 +1762,6 @@ $("selectNone").addEventListener("click", () => {
   updateSelectBar();
 });
 
-$("selectExportBtn").addEventListener("click", () => {
-  if (state.selectedForExport.size === 0) {
-    showToast("No endpoints selected");
-    return;
-  }
-
-  try {
-    const selectedEndpoints = getSelectedEndpoints();
-
-    if (selectedEndpoints.size === 0) {
-      showToast("No matching endpoints found");
-      return;
-    }
-
-    // Collect servers only from selected endpoints
-    const selectedServers = {};
-    for (const [, ep] of selectedEndpoints) {
-      selectedServers[ep.baseUrl] = state.servers.get(ep.baseUrl) || 1;
-    }
-
-    const spec = generateSpec({
-      endpoints: selectedEndpoints,
-      servers: selectedServers,
-      securitySchemes: state.securitySchemes,
-      rules: state.sensitiveRules
-    });
-
-    downloadJson(spec, `jnator-selected-${today()}.openapi.json`);
-    showToast(`Exported ${selectedEndpoints.size} of ${state.endpoints.size} endpoints`);
-    showExportWarning();
-  } catch (err) {
-    console.error("[Jnator] Export selected failed:", err);
-    showToast("Export failed — check console");
-  }
-
-  // Exit select mode after export
-  toggleSelectMode(false);
-});
-
-$("selectMaskedBtn").addEventListener("click", () => {
-  if (state.selectedForExport.size === 0) {
-    showToast("No endpoints selected");
-    return;
-  }
-
-  try {
-    if (exportMaskedExamples(getSelectedEndpoints(), `jnator-selected-${today()}`)) {
-      toggleSelectMode(false);
-    }
-  } catch (err) {
-    console.error("[Jnator] Masked examples export failed:", err);
-    showToast("Export failed — check console");
-  }
-});
 
 // ═══════════════════════════════════════════════════════════════════
 // Color Flag System (global floating picker — avoids overflow clipping)

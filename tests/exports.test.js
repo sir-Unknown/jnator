@@ -146,10 +146,10 @@ test("marks append the category, keep real values, and apply to request and resp
   assert.equal(postSchema.properties.title["x-sensitive"], "text");
 });
 
-test("originals match the masked examples one to one and hold the real responses", () => {
+test("originals match the masked examples one to one and hold the real requests and responses", () => {
   const endpoints = sampleEndpoints();
   const examples = buildMaskedExamples(endpoints).examples;
-  const originals = buildOriginals(endpoints).responses;
+  const originals = buildOriginals(endpoints).examples;
 
   assert.equal(originals.length, examples.length);
   originals.forEach((original, i) => {
@@ -157,6 +157,12 @@ test("originals match the masked examples one to one and hold the real responses
     assert.equal(original.status, examples[i].status);
   });
   assert.deepEqual(originals.find(o => o.path === "/api/users/{userId}").responseBody, user);
+
+  const token = originals.find(o => o.path === "/oauth/token");
+  assert.deepEqual(asJson(token.requestForm), { username: "jan", password: "geheim" }, "nothing redacted");
+  assert.deepEqual(token.requestHeaders, [{ name: "Content-Type", value: "application/x-www-form-urlencoded" }]);
+  assert.equal(token.responseBody.access_token, "eyJ.a.b");
+  assert.deepEqual(originals.find(o => o.path === "/api/posts").requestBody, { title: "Schoolreis", schoolId: 987654 });
 });
 
 test("imported marks drop unknown categories and treat any field name as data", () => {
@@ -232,7 +238,7 @@ test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes
     query: { code: "<str:10>", state: "<str:3>" }
   });
 
-  const original = buildOriginals(endpoints).responses.find(o => o.path === "/connect/authorize/callback");
+  const original = buildOriginals(endpoints).examples.find(o => o.path === "/connect/authorize/callback");
   assert.equal(original.redirect, "https://app.example.test/callback.html?code=SECRETCODE&state=xyz");
 });
 

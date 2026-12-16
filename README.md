@@ -36,9 +36,9 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 
 ## Exports For Models And Tests
 
-All exports are in the **↓ Export** menu at the top right.
+All exports of the visible endpoints are in the **↓ Export** menu at the top right. To export only some endpoints, click **☐ Select endpoints**, tick them and use **Save API Description of Selection**, **Save Masked Selection** or **Save Original Selection** in the same menu (file names start with `jnator-selected-`).
 
-**API description (OpenAPI)** writes `jnator-<date>.openapi.json`, a structure-only OpenAPI 3.1 document you can feed to a model generator (for example `datamodel-codegen --input-file-type openapi`):
+**Save API Description (OpenAPI)** writes `jnator-<date>.openapi.json`, a structure-only OpenAPI 3.1 document you can feed to a model generator (for example `datamodel-codegen --input-file-type openapi`):
 
 - no `example` values for parameters or body fields
 - nullable fields as `type: ["string", "null"]`; `required` lists the keys present in every sample, so optional fields stand out
@@ -46,7 +46,7 @@ All exports are in the **↓ Export** menu at the top right.
 - `enum` for non-personal codes only: UPPER_SNAKE_CASE strings, and short code-like strings or integers under keys ending in `type`, `status`, `state`, `kind`, `category` and similar
 - objects keyed by ids, dates or names become maps (`additionalProperties`), so those keys stay out of the document
 
-**Masked examples** writes `jnator-<date>.masked.json`: per endpoint and status code, the latest captured request and response with the real structure and every value replaced by its type marker. Use them as test fixtures or to share what the API returns without sharing data.
+**Save Masked Responses** writes `jnator-<date>.masked.json`: per endpoint and status code, the latest captured request and response with the real structure and every value replaced by its type marker. Use them as test fixtures or to share what the API returns without sharing data.
 
 ```json
 {
@@ -104,7 +104,7 @@ Query strings (`query`) and form-encoded request bodies (`requestForm`) are stru
 
 Pages (HTML) keep their content type, the body becomes `<str:N>`. A redirect records its target as `redirect: { url, query }`, so an authorization `code` in a callback URL becomes `<str:N>`. Mark `client_id`, `scope` and similar as **Not sensitive** to keep them.
 
-Tick **Also save original responses** in the menu to also save the unmodified responses in a separate file, `jnator-<date>.original.json`, for reference, whenever you export masked examples. It holds the same responses in the same order as the masked file (entry *i* belongs to example *i*), with the real URL, query params, redirect target, capture time and complete response body; request bodies and headers are left out. That file contains real personal data: keep it on your machine and do not share or commit it.
+**Save Original Responses** writes the requests and responses exactly as captured to `jnator-<date>.original.json`, for your own reference. It holds the same entries in the same order as the masked file (entry *i* belongs to example *i*): URL, query params, request headers and body, status, response headers, redirect target, capture time and response body. Nothing is redacted, so the file also holds passwords, tokens and cookies from the traffic. Keep it on your machine and do not share or commit it.
 
 ### Marking Sensitive Fields
 
@@ -167,7 +167,7 @@ Marks are listed in the inspector under the body. They stay until DevTools close
 3. Browse the site normally.
 4. Review captured endpoints in the left panel.
 5. Inspect an endpoint to view headers, payload, response, and inferred schema.
-6. Use the **↓ Export** menu for an API description (OpenAPI) or masked examples, of all visible endpoints or of the ones you select.
+6. Use the **↓ Export** menu to save the API description (OpenAPI), masked responses or original responses of all visible endpoints, or of the endpoints you pick with **☐ Select endpoints**.
 
 ### When Jnator Captures
 
@@ -177,7 +177,7 @@ Marks are listed in the inspector under the body. They stay until DevTools close
 - **API calls, pages and redirects.** JSON and other API responses, page navigations (including login pages and form posts) and redirects are captured. Scripts, styles, images, fonts and HTML fragments are skipped.
 - **Earlier requests from the Network panel.** When the panel loads, Jnator imports the requests DevTools already recorded since it was opened (`chrome.devtools.network.getHAR()`). Requests made before DevTools opened are missing: open DevTools first, then reload the page or sign in.
 - **Lost when DevTools closes.** Captured endpoints and responses live in memory only; export before you close DevTools.
-- **Nothing is saved.** Jnator has no storage permission and keeps no state between sessions: search text, filters, hidden domains, color flags, sensitive field marks and the **Also save original responses** choice start fresh each time DevTools opens. Only files you download leave the panel.
+- **Nothing is saved.** Jnator has no storage permission and keeps no state between sessions: search text, filters, hidden domains, color flags and sensitive field marks start fresh each time DevTools opens. Only files you download leave the panel.
 
 ## Architecture
 

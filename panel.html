@@ -86,10 +86,12 @@
     }
     .menu-item:hover { background: var(--bg-hover); }
     .menu-hint { font-size: 10px; color: var(--text-muted); }
-    .menu-warn { margin-left: auto; color: var(--warning); }
-    .menu-option { flex-direction: row; align-items: center; gap: 6px; }
-    .menu-option input { accent-color: var(--accent); cursor: pointer; }
+    .menu-warn { color: var(--warning); }
+    .menu-item:disabled { opacity: 0.4; cursor: default; }
+    .menu-item:disabled:hover { background: none; }
     .menu-sep { height: 1px; margin: 4px 0; background: var(--border); }
+    .menu-section { padding: 4px 10px 2px; font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; }
+    .select-bar-hint { font-size: 10px; color: var(--text-muted); margin-right: 8px; }
 
     /* ─── Filter Bar ───────────────────────────────────────── */
     .filter-bar {
@@ -630,19 +632,26 @@
       <div class="menu" id="exportMenu" role="menu">
         <button class="menu-item" id="btnExport" role="menuitem"
           title="OpenAPI 3.1 document: endpoints, parameters and schemas, without any observed value">
-          API description (OpenAPI) <span class="menu-hint">structure only, no values</span>
+          Save API Description (OpenAPI) <span class="menu-hint">structure only, no values</span>
         </button>
         <button class="menu-item" id="btnExportMasked" role="menuitem"
           title="The captured requests and responses with every value replaced by its type, e.g. &lt;str:10&gt; or &lt;int&gt;">
-          Masked examples <span class="menu-hint">real structure, values as &lt;str:10&gt;</span>
+          Save Masked Responses <span class="menu-hint">requests + responses, values as &lt;str:10&gt;</span>
         </button>
-        <label class="menu-item menu-option" title="With masked examples, also save the original, unmodified responses in a separate file (*.original.json). That file contains real data.">
-          <input type="checkbox" id="optSaveOriginals"> Also save original responses <span class="menu-hint menu-warn">real data</span>
-        </label>
+        <button class="menu-item" id="btnExportOriginals" role="menuitem"
+          title="The captured requests and responses as they are, for your own reference (*.original.json). Contains real data, including passwords, tokens and cookies: do not share.">
+          Save Original Responses <span class="menu-hint menu-warn">requests + responses, real data, do not share</span>
+        </button>
         <div class="menu-sep"></div>
-        <button class="menu-item" id="btnSelectExport" role="menuitem">☐ Select endpoints…</button>
+        <div class="menu-section" id="selectionMenuHint">Use ☐ Select endpoints to pick endpoints</div>
+        <button class="menu-item" id="btnExportSelApi" role="menuitem" disabled>Save API Description of Selection</button>
+        <button class="menu-item" id="btnExportSelMasked" role="menuitem" disabled>Save Masked Selection</button>
+        <button class="menu-item" id="btnExportSelOriginals" role="menuitem" disabled>
+          Save Original Selection <span class="menu-hint menu-warn">real data, do not share</span>
+        </button>
       </div>
     </div>
+    <button class="btn" id="btnSelectExport" title="Pick specific endpoints to export">☐ Select endpoints</button>
   </div>
 
   <!-- Filter bar -->
@@ -772,9 +781,8 @@
       <button class="btn btn-sm" id="selectNone" style="font-size:10px">Deselect All</button>
     </div>
     <div class="select-bar-right">
+      <span class="select-bar-hint">Save the selection via ↓ Export</span>
       <button class="btn btn-sm btn-danger" id="selectCancel">Cancel</button>
-      <button class="btn btn-sm" id="selectMaskedBtn">↓ Masked examples</button>
-      <button class="btn btn-sm btn-primary" id="selectExportBtn">↓ API description</button>
     </div>
   </div>
 
