@@ -29,6 +29,7 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - Color flags for endpoint triage
 - Request/response inspector
 - Response body search
+- Copy button for request/response bodies and schemas
 - Request log per endpoint
 - Selective export (OpenAPI and fixtures)
 - Edit and resend from the inspected page context

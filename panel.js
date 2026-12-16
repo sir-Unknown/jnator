@@ -608,6 +608,7 @@ function renderDetail(key) {
       <div class="resp-tabs" data-status="reqBody" style="display:flex;gap:0;margin-bottom:4px">
         <button class="resp-tab active" data-status="reqBody" data-view="body" style="padding:2px 10px;font-size:9px;border:1px solid var(--border);border-radius:3px 0 0 3px;background:var(--accent-glow);color:var(--accent);cursor:pointer;font-family:var(--mono)">Body</button>
         <button class="resp-tab" data-status="reqBody" data-view="schema" style="padding:2px 10px;font-size:9px;border:1px solid var(--border);border-left:0;border-radius:0 3px 3px 0;background:var(--bg-card);color:var(--text-muted);cursor:pointer;font-family:var(--mono)">Schema</button>
+        ${copyButtonHtml("reqBody")}
       </div>
       <div class="resp-search-bar" id="respSearch_reqBody" style="margin-bottom:4px;display:flex;gap:4px;align-items:center">
         <input type="text" class="resp-search-input" data-status="reqBody" placeholder="Search in request body..." spellcheck="false"
@@ -621,7 +622,7 @@ function renderDetail(key) {
     if (hasRequestSchema) {
       html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_reqBody">${syntaxHighlight(ep.requestSchema)}</div>`;
     } else {
-      html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_reqBody"><span style="color:var(--text-muted)">No schema inferred</span></div>`;
+      html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_reqBody" data-empty="1"><span style="color:var(--text-muted)">No schema inferred</span></div>`;
     }
 
     html += `</div>`;
@@ -642,6 +643,7 @@ function renderDetail(key) {
         <div class="resp-tabs" data-status="${status}" style="display:flex;gap:0;margin-top:6px;margin-bottom:4px">
           <button class="resp-tab active" data-status="${status}" data-view="body" style="padding:2px 10px;font-size:9px;border:1px solid var(--border);border-radius:3px 0 0 3px;background:var(--accent-glow);color:var(--accent);cursor:pointer;font-family:var(--mono)">Body</button>
           <button class="resp-tab" data-status="${status}" data-view="schema" style="padding:2px 10px;font-size:9px;border:1px solid var(--border);border-left:0;border-radius:0 3px 3px 0;background:var(--bg-card);color:var(--text-muted);cursor:pointer;font-family:var(--mono)">Schema</button>
+          ${copyButtonHtml(status)}
         </div>
         <div class="resp-search-bar" id="respSearch_${status}" style="margin-bottom:4px;display:flex;gap:4px;align-items:center">
           <input type="text" class="resp-search-input" data-status="${status}" placeholder="Search in response..." spellcheck="false"
@@ -655,7 +657,7 @@ function renderDetail(key) {
       if (resp.schema && Object.keys(resp.schema).length > 0) {
         html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_${status}">${syntaxHighlight(resp.schema)}</div>`;
       } else {
-        html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_${status}"><span style="color:var(--text-muted)">No schema inferred</span></div>`;
+        html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_${status}" data-empty="1"><span style="color:var(--text-muted)">No schema inferred</span></div>`;
       }
 
       html += `</div>`;
@@ -746,6 +748,7 @@ function renderDetail(key) {
         else fillTree(bodyEl, parsed, "response", key);
       } else {
         bodyEl.innerHTML = '<span style="color:var(--text-muted)">Response body not yet captured (will appear on next request)</span>';
+        bodyEl.dataset.empty = "1";
       }
     }
   }
@@ -761,6 +764,7 @@ function renderDetail(key) {
       else reqBodyEl.textContent = snapWithBody.body;
     } else {
       reqBodyEl.innerHTML = '<span style="color:var(--text-muted)">No request body captured</span>';
+      reqBodyEl.dataset.empty = "1";
     }
   }
 
@@ -1734,6 +1738,54 @@ function escAttr(str) {
 function methodOrder(m) {
   return { get: 0, post: 1, put: 2, patch: 3, delete: 4, options: 5, head: 6 }[m] ?? 99;
 }
+
+/** Copy button for a Body | Schema tab bar; copies the view that is shown. */
+function copyButtonHtml(status) {
+  return `<button class="resp-copy" data-status="${escAttr(String(status))}" title="Copy the shown body or schema">⧉ Copy</button>`;
+}
+
+/**
+ * Copy text to the clipboard. DevTools panels may refuse the async Clipboard
+ * API (no focus or permission), so fall back to a selected textarea.
+ * @returns {Promise<boolean>}
+ */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch { /* fall back below */ }
+
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  return ok;
+}
+
+$detail.addEventListener("click", async (e) => {
+  const btn = e.target.closest(".resp-copy");
+  if (!btn) return;
+
+  const status = btn.dataset.status;
+  const view = $detail.querySelector(`.resp-tab.active[data-status="${status}"]`)?.dataset.view || "body";
+  const el = $detail.querySelector(view === "schema" ? `#respSchema_${status}` : `#respBody_${status}`);
+  if (!el || el.dataset.empty) {
+    showToast("Nothing to copy");
+    return;
+  }
+
+  // textContent is the shown JSON: mark badges are CSS, search marks only wrap text
+  if (await copyText(el.textContent)) {
+    btn.textContent = "✓ Copied";
+    setTimeout(() => { btn.textContent = "⧉ Copy"; }, 1200);
+  } else {
+    showToast("Copy failed");
+  }
+});
 
 function showToast(message) {
   const t = $("toast");

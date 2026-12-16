@@ -492,6 +492,11 @@
     .json-tree .jv[data-scope="key"]::after { background: transparent; color: var(--warning); outline: 1px dashed var(--warning); }
     .json-tree .jv[data-cat="keep"] { background: none; text-decoration: none; }
     .json-tree .jv[data-cat="keep"]::after { background: var(--accent); }
+    .resp-copy {
+      margin-left: auto; padding: 2px 8px; font-size: 9px; font-family: var(--mono); cursor: pointer;
+      border: 1px solid var(--border); border-radius: 3px; background: var(--bg-card); color: var(--text-muted);
+    }
+    .resp-copy:hover { color: var(--accent); border-color: var(--accent); }
     .sens-actions { float: right; display: inline-flex; gap: 6px; text-transform: none; letter-spacing: 0; }
     .sens-actions .btn { font-size: 10px; padding: 1px 8px; }
     .response-status.resp-chip-active { outline: 1px solid currentColor; outline-offset: 1px; }
