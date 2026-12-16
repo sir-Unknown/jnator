@@ -12,7 +12,7 @@ import { normalizePath, extractBaseUrl, parseQueryParams } from "./lib/normalize
 import { inferSchema, mergeSchemas, detectStringFormat } from "./lib/schema-inference.js";
 import { shouldCapture, sanitizeHeaders, detectAuth, detectQueryAuth } from "./lib/security-filters.js";
 import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
-import { buildFixtures, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/fixture-anonymizer.js";
+import { buildMaskedExamples, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/masked-examples.js";
 import { urlParams, typedParamValue } from "./lib/form-params.js";
 import { findValueMatches, MIN_VALUE_QUERY } from "./lib/value-search.js";
 import {
@@ -66,7 +66,7 @@ const state = {
   /** Sensitive field categories set by clicking values; in memory only, like all panel state */
   sensitiveRules: emptyRules(),
 
-  /** Also download the original responses with a fixture export */
+  /** Also download the original responses with a masked examples export */
   saveOriginals: false,
 
   /** @type {import("./lib/value-search.js").ValueMatch[]} fields whose value contains the search text */
@@ -1541,7 +1541,7 @@ $("btnClear").addEventListener("click", () => {
   state.endpointFlags.clear();
   state.activeFlagFilter.clear();
   $selectBar.classList.remove("visible");
-  $("btnSelectExport").textContent = "☐ Select";
+  $("btnSelectExport").textContent = "☐ Select endpoints…";
   updateStats();
   renderEndpointList();
   renderHiddenServersBar();
@@ -1589,26 +1589,26 @@ function today() {
 }
 
 /**
- * Download anonymized fixtures for the given endpoints, and with the
+ * Download masked examples for the given endpoints, and with the
  * originals option the unmodified responses in a separate file.
  *
  * @param {Map<string, object>} endpoints
  * @param {string} name - File name without extension, e.g. "jnator-2026-01-31"
  * @returns {boolean} Whether a file was written
  */
-function exportFixtures(endpoints, name) {
-  const doc = buildFixtures(endpoints, { rules: state.sensitiveRules });
-  if (doc.fixtures.length === 0) {
+function exportMaskedExamples(endpoints, name) {
+  const doc = buildMaskedExamples(endpoints, { rules: state.sensitiveRules });
+  if (doc.examples.length === 0) {
     showToast("No JSON responses captured for these endpoints");
     return false;
   }
-  downloadJson(doc, `${name}.fixtures.json`);
+  downloadJson(doc, `${name}.masked.json`);
 
   if (state.saveOriginals) {
     downloadJson(buildOriginals(endpoints), `${name}.original.json`);
-    showToast(`Exported ${doc.fixtures.length} fixtures + original responses (contains real data)`);
+    showToast(`Exported ${doc.examples.length} masked examples + original responses (contains real data)`);
   } else {
-    showToast(`Exported ${doc.fixtures.length} anonymized fixtures`);
+    showToast(`Exported ${doc.examples.length} masked examples`);
   }
   showExportWarning();
   return true;
@@ -1616,6 +1616,33 @@ function exportFixtures(endpoints, name) {
 
 $("optSaveOriginals").addEventListener("change", (e) => {
   state.saveOriginals = e.target.checked;
+});
+
+// ─── Export dropdown ────────────────────────────────────────────
+
+const $exportMenu = $("exportMenu");
+const $exportMenuBtn = $("btnExportMenu");
+
+function setExportMenu(open) {
+  $exportMenu.classList.toggle("open", open);
+  $exportMenuBtn.setAttribute("aria-expanded", String(open));
+}
+
+$exportMenuBtn.addEventListener("click", () => {
+  setExportMenu(!$exportMenu.classList.contains("open"));
+});
+
+// Actions close the menu; the originals checkbox keeps it open
+$exportMenu.addEventListener("click", (e) => {
+  if (e.target.closest("button.menu-item")) setExportMenu(false);
+});
+
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#exportMenuWrap")) setExportMenu(false);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $exportMenu.classList.contains("open")) setExportMenu(false);
 });
 
 $("btnExport").addEventListener("click", () => {
@@ -1648,12 +1675,12 @@ $("btnExport").addEventListener("click", () => {
   showExportWarning();
 });
 
-$("btnExportFixtures").addEventListener("click", () => {
+$("btnExportMasked").addEventListener("click", () => {
   if (state.endpoints.size === 0) {
     showToast("No endpoints to export");
     return;
   }
-  exportFixtures(getVisibleEndpoints(), `jnator-${today()}`);
+  exportMaskedExamples(getVisibleEndpoints(), `jnator-${today()}`);
 });
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1668,7 +1695,7 @@ function toggleSelectMode(on) {
     state.selectedForExport.clear();
   }
   $selectBar.classList.toggle("visible", on);
-  $("btnSelectExport").textContent = on ? "✕ Cancel Select" : "☐ Select";
+  $("btnSelectExport").textContent = on ? "✕ Cancel selection" : "☐ Select endpoints…";
   renderEndpointList();
   updateSelectBar();
 }
@@ -1677,7 +1704,7 @@ function updateSelectBar() {
   const count = state.selectedForExport.size;
   $("selectCount").textContent = `${count} selected`;
   $("selectExportBtn").disabled = count === 0;
-  $("selectFixturesBtn").disabled = count === 0;
+  $("selectMaskedBtn").disabled = count === 0;
 }
 
 $("btnSelectExport").addEventListener("click", () => {
@@ -1742,18 +1769,18 @@ $("selectExportBtn").addEventListener("click", () => {
   toggleSelectMode(false);
 });
 
-$("selectFixturesBtn").addEventListener("click", () => {
+$("selectMaskedBtn").addEventListener("click", () => {
   if (state.selectedForExport.size === 0) {
     showToast("No endpoints selected");
     return;
   }
 
   try {
-    if (exportFixtures(getSelectedEndpoints(), `jnator-selected-${today()}`)) {
+    if (exportMaskedExamples(getSelectedEndpoints(), `jnator-selected-${today()}`)) {
       toggleSelectMode(false);
     }
   } catch (err) {
-    console.error("[Jnator] Fixture export failed:", err);
+    console.error("[Jnator] Masked examples export failed:", err);
     showToast("Export failed — check console");
   }
 });
@@ -2252,7 +2279,7 @@ function renderInspResponse(ep, snap) {
 const ESC_CHARS = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escText = (s) => String(s).replace(/[&<>"']/g, c => ESC_CHARS[c]);
 
-const SENS_HINT = `<div class="sens-hint">Click a value to give it a category. Fixtures replace every value by its type (<code>&lt;str:8&gt;</code>, <code>&lt;int&gt;</code>); a category is appended (<code>&lt;str:8:name&gt;</code>), OpenAPI gets <code>x-sensitive</code>.</div>`;
+const SENS_HINT = `<div class="sens-hint">Click a value to give it a category. Masked examples replace every value by its type (<code>&lt;str:8&gt;</code>, <code>&lt;int&gt;</code>); a category is appended (<code>&lt;str:8:name&gt;</code>), OpenAPI gets <code>x-sensitive</code>.</div>`;
 
 /**
  * JSON as HTML laid out like JSON.stringify(value, null, 2), with every

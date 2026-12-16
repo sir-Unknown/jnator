@@ -1,6 +1,6 @@
 /**
  * Privacy guarantees of the exports: no observed value reaches the OpenAPI
- * document or the fixtures, except what a user marks "keep".
+ * document or the masked examples, except what a user marks "keep".
  *
  * Run with `node --test` (no dependencies).
  */
@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { normalizePath, parseQueryParams, extractBaseUrl } from "../lib/normalizer.js";
 import { inferSchema, mergeSchemas } from "../lib/schema-inference.js";
 import { generateSpec } from "../lib/openapi-generator.js";
-import { buildFixtures, buildOriginals } from "../lib/fixture-anonymizer.js";
+import { buildMaskedExamples, buildOriginals } from "../lib/masked-examples.js";
 import { shouldCapture } from "../lib/security-filters.js";
 import { findValueMatches } from "../lib/value-search.js";
 import {
@@ -83,7 +83,7 @@ function sampleEndpoints() {
   ]);
 }
 
-/** What a consumer gets: the downloaded JSON (fixture objects have no prototype). */
+/** What a consumer gets: the downloaded JSON (example objects have no prototype). */
 const asJson = (value) => JSON.parse(JSON.stringify(value));
 
 function assertNoSecrets(doc) {
@@ -103,21 +103,21 @@ test("schema marks nullable fields and keeps required to keys present in every s
   assert.deepEqual(schema.required, ["a"]);
 });
 
-test("fixtures replace values by type markers and keep null and empty strings", () => {
-  const doc = buildFixtures(sampleEndpoints());
+test("masked examples replace values by type markers and keep null and empty strings", () => {
+  const doc = buildMaskedExamples(sampleEndpoints());
   assertNoSecrets(doc);
 
-  const userFixture = doc.fixtures.find(f => f.path === "/api/users/{userId}");
-  assert.equal(userFixture.url, `${API}/api/users/<int>`);
-  assert.deepEqual(asJson(userFixture.query), { q: "<str:10>" });
-  assert.deepEqual(asJson(userFixture.responseBody), {
+  const userExample = doc.examples.find(f => f.path === "/api/users/{userId}");
+  assert.equal(userExample.url, `${API}/api/users/<int>`);
+  assert.deepEqual(asJson(userExample.query), { q: "<str:10>" });
+  assert.deepEqual(asJson(userExample.responseBody), {
     id: "<int>", displayName: "<str:10>", email: "<str:18>", password: "<secret>",
     ratio: "<float>", active: "<bool>", avatar: null, nickname: "",
     roles: [{ type: "<int>", school: { id: "<int>", name: "<str:12>" } }],
     attendance: { "<str:10>": "<str:7>" }
   });
 
-  const token = doc.fixtures.find(f => f.path === "/oauth/token");
+  const token = doc.examples.find(f => f.path === "/oauth/token");
   assert.deepEqual(asJson(token.requestForm), { username: "<str:3>", password: "<secret>" });
   assert.equal(token.responseBody.access_token, "<secret>");
 });
@@ -130,13 +130,13 @@ test("marks append the category, keep real values, and apply to request and resp
   setKeyRule(rules, "q", "name");
 
   const endpoints = sampleEndpoints();
-  const doc = buildFixtures(endpoints, { rules });
-  const userFixture = doc.fixtures.find(f => f.path === "/api/users/{userId}");
-  assert.equal(userFixture.responseBody.displayName, "<str:10:name>");
-  assert.equal(userFixture.responseBody.roles[0].type, 3);
-  assert.deepEqual(asJson(userFixture.query), { q: "<str:10:name>" });
+  const doc = buildMaskedExamples(endpoints, { rules });
+  const userExample = doc.examples.find(f => f.path === "/api/users/{userId}");
+  assert.equal(userExample.responseBody.displayName, "<str:10:name>");
+  assert.equal(userExample.responseBody.roles[0].type, 3);
+  assert.deepEqual(asJson(userExample.query), { q: "<str:10:name>" });
 
-  const post = doc.fixtures.find(f => f.path === "/api/posts");
+  const post = doc.examples.find(f => f.path === "/api/posts");
   assert.deepEqual(asJson(post.requestBody), { title: "<str:10:text>", schoolId: "<int>" });
 
   const spec = generateSpec({ endpoints, servers: { [API]: 4 }, securitySchemes: {}, rules });
@@ -146,15 +146,15 @@ test("marks append the category, keep real values, and apply to request and resp
   assert.equal(postSchema.properties.title["x-sensitive"], "text");
 });
 
-test("originals match the fixtures one to one and hold the real responses", () => {
+test("originals match the masked examples one to one and hold the real responses", () => {
   const endpoints = sampleEndpoints();
-  const fixtures = buildFixtures(endpoints).fixtures;
+  const examples = buildMaskedExamples(endpoints).examples;
   const originals = buildOriginals(endpoints).responses;
 
-  assert.equal(originals.length, fixtures.length);
+  assert.equal(originals.length, examples.length);
   originals.forEach((original, i) => {
-    assert.equal(original.path, fixtures[i].path);
-    assert.equal(original.status, fixtures[i].status);
+    assert.equal(original.path, examples[i].path);
+    assert.equal(original.status, examples[i].status);
   });
   assert.deepEqual(originals.find(o => o.path === "/api/users/{userId}").responseBody, user);
 });
@@ -209,7 +209,7 @@ test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes
   const rules = emptyRules();
   setKeyRule(rules, "client_id", "keep");
   setKeyRule(rules, "scope", "keep");
-  const doc = buildFixtures(endpoints, { rules });
+  const doc = buildMaskedExamples(endpoints, { rules });
   const text = JSON.stringify(doc);
   for (const secret of ["geheim", "SECRETCODE", "abc123", "jan", "xyz"]) assert.ok(!text.includes(secret), `leaked ${secret}`);
 
@@ -217,7 +217,7 @@ test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes
     url: "/connect/authorize/callback",
     query: { client_id: "eu.app", redirect_uri: "<str:38>", scope: "openid api", code_challenge: "<str:6>" }
   };
-  const [loginPage, loginPost] = doc.fixtures.filter(f => f.path === "/Account/Login");
+  const [loginPage, loginPost] = doc.examples.filter(f => f.path === "/Account/Login");
   assert.deepEqual(asJson(loginPage.query), { ReturnUrl: expandedReturnUrl });
   assert.equal(loginPage.responseContentType, "text/html; charset=utf-8");
   assert.equal(loginPage.responseBody, "<str:18>");
@@ -226,7 +226,7 @@ test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes
   assert.equal(loginPost.redirect.url, `${LOGIN}/connect/authorize/callback`);
   assert.equal(loginPost.redirect.query.client_id, "eu.app");
 
-  const callback = doc.fixtures.find(f => f.path === "/connect/authorize/callback");
+  const callback = doc.examples.find(f => f.path === "/connect/authorize/callback");
   assert.deepEqual(asJson(callback.redirect), {
     url: "https://app.example.test/callback.html",
     query: { code: "<str:10>", state: "<str:3>" }
@@ -255,10 +255,10 @@ test("value search finds a value in responses, forms and queries, and its matche
 
   const rules = emptyRules();
   for (const m of matches) setFieldRule(rules, m.where, m.endpointKey, m.path, "email");
-  const doc = buildFixtures(endpoints, { rules });
+  const doc = buildMaskedExamples(endpoints, { rules });
   const text = JSON.stringify(doc);
   assert.ok(!text.includes("school.example"));
-  const login = doc.fixtures.find(f => f.path === "/login");
+  const login = doc.examples.find(f => f.path === "/login");
   assert.equal(login.query.hint, "<str:18:email>");
   assert.equal(login.requestForm.user, "<str:18:email>");
 });

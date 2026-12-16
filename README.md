@@ -19,7 +19,7 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - Groups endpoints by server and method inside a DevTools panel
 - Lets you inspect captured traffic in detail
 - Exports a generated OpenAPI 3.1 JSON document without observed values
-- Exports anonymized request/response fixtures for tests
+- Exports masked examples of requests and responses for tests
 
 ## Current Feature Set
 
@@ -31,12 +31,14 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - Response body search
 - Copy button for request/response bodies and schemas
 - Request log per endpoint
-- Selective export (OpenAPI and fixtures)
+- Selective export (API description and masked examples)
 - Edit and resend from the inspected page context
 
 ## Exports For Models And Tests
 
-**↓ Export All** writes `jnator-<date>.openapi.json`, a structure-only OpenAPI 3.1 document you can feed to a model generator (for example `datamodel-codegen --input-file-type openapi`):
+All exports are in the **↓ Export** menu at the top right.
+
+**API description (OpenAPI)** writes `jnator-<date>.openapi.json`, a structure-only OpenAPI 3.1 document you can feed to a model generator (for example `datamodel-codegen --input-file-type openapi`):
 
 - no `example` values for parameters or body fields
 - nullable fields as `type: ["string", "null"]`; `required` lists the keys present in every sample, so optional fields stand out
@@ -44,13 +46,13 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - `enum` for non-personal codes only: UPPER_SNAKE_CASE strings, and short code-like strings or integers under keys ending in `type`, `status`, `state`, `kind`, `category` and similar
 - objects keyed by ids, dates or names become maps (`additionalProperties`), so those keys stay out of the document
 
-**↓ Fixtures** writes `jnator-<date>.fixtures.json`: per endpoint and status code, the latest captured request and response with the real structure and every value replaced by its type marker.
+**Masked examples** writes `jnator-<date>.masked.json`: per endpoint and status code, the latest captured request and response with the real structure and every value replaced by its type marker. Use them as test fixtures or to share what the API returns without sharing data.
 
 ```json
 {
-  "generator": "Jnator fixtures",
+  "generator": "Jnator masked examples",
   "servers": ["https://api.example.com"],
-  "fixtures": [
+  "examples": [
     {
       "method": "GET",
       "path": "/api/users/{userId}",
@@ -102,7 +104,7 @@ Query strings (`query`) and form-encoded request bodies (`requestForm`) are stru
 
 Pages (HTML) keep their content type, the body becomes `<str:N>`. A redirect records its target as `redirect: { url, query }`, so an authorization `code` in a callback URL becomes `<str:N>`. Mark `client_id`, `scope` and similar as **Not sensitive** to keep them.
 
-Tick **+ originals** next to **↓ Fixtures** to also save the unmodified responses in a separate file, `jnator-<date>.original.json`, for reference. It holds the same responses in the same order as the fixtures file (entry *i* belongs to fixture *i*), with the real URL, query params, redirect target, capture time and complete response body; request bodies and headers are left out. That file contains real personal data: keep it on your machine and do not share or commit it.
+Tick **Also save original responses** in the menu to also save the unmodified responses in a separate file, `jnator-<date>.original.json`, for reference, whenever you export masked examples. It holds the same responses in the same order as the masked file (entry *i* belongs to example *i*), with the real URL, query params, redirect target, capture time and complete response body; request bodies and headers are left out. That file contains real personal data: keep it on your machine and do not share or commit it.
 
 ### Marking Sensitive Fields
 
@@ -165,7 +167,7 @@ Marks are listed in the inspector under the body. They stay until DevTools close
 3. Browse the site normally.
 4. Review captured endpoints in the left panel.
 5. Inspect an endpoint to view headers, payload, response, and inferred schema.
-6. Export all endpoints or a selected subset as OpenAPI JSON, and fixtures if you need them.
+6. Use the **↓ Export** menu for an API description (OpenAPI) or masked examples, of all visible endpoints or of the ones you select.
 
 ### When Jnator Captures
 
@@ -175,7 +177,7 @@ Marks are listed in the inspector under the body. They stay until DevTools close
 - **API calls, pages and redirects.** JSON and other API responses, page navigations (including login pages and form posts) and redirects are captured. Scripts, styles, images, fonts and HTML fragments are skipped.
 - **Earlier requests from the Network panel.** When the panel loads, Jnator imports the requests DevTools already recorded since it was opened (`chrome.devtools.network.getHAR()`). Requests made before DevTools opened are missing: open DevTools first, then reload the page or sign in.
 - **Lost when DevTools closes.** Captured endpoints and responses live in memory only; export before you close DevTools.
-- **Nothing is saved.** Jnator has no storage permission and keeps no state between sessions: search text, filters, hidden domains, color flags, sensitive field marks and the **+ originals** choice start fresh each time DevTools opens. Only files you download leave the panel.
+- **Nothing is saved.** Jnator has no storage permission and keeps no state between sessions: search text, filters, hidden domains, color flags, sensitive field marks and the **Also save original responses** choice start fresh each time DevTools opens. Only files you download leave the panel.
 
 ## Architecture
 
@@ -190,7 +192,7 @@ Security Filters      lib/security-filters.js
 Path Normalizer       lib/normalizer.js
 Schema Inference      lib/schema-inference.js
 OpenAPI Generator     lib/openapi-generator.js
-Fixture Anonymizer    lib/fixture-anonymizer.js
+Masked Examples       lib/masked-examples.js
 Sensitive Categories  lib/sensitive-categories.js
 DevTools Panel UI     panel.html + panel.js
 ```
@@ -220,7 +222,7 @@ Important: because the UI is an inspection surface, sensitive values may still b
 - OpenAPI paths, methods, parameter names and types, and inferred schemas
 - Observed response status codes
 - Detected security scheme metadata
-- Fixtures: anonymized bodies as described in [Exports For Models And Tests](#exports-for-models-and-tests)
+- Masked examples: bodies with type markers, as described in [Exports For Models And Tests](#exports-for-models-and-tests)
 
 Headers are never exported. The OpenAPI export holds no observed values except the kept codes. What does come from real traffic: hostnames, static path segments (a slug like `/schools/de-regenboog` stays), field names and the kept codes.
 
@@ -246,7 +248,7 @@ That means:
 You can tune filtering and redaction in `lib/security-filters.js`.
 
 - `EXCLUDED_PATTERNS`: ignore analytics, assets, or internal domains
-- `SENSITIVE_BODY_KEYS`: fields whose type is not inferred and whose value is `<secret>` in fixtures
+- `SENSITIVE_BODY_KEYS`: fields whose type is not inferred and whose value is `<secret>` in masked examples
 - `SAFE_ENUM_KEY_SUFFIXES`: keys whose short codes are kept as `enum` in the OpenAPI export
 
 Categories and the marker format are defined in `lib/sensitive-categories.js`.
