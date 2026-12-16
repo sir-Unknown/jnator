@@ -13,8 +13,9 @@ import { inferSchema, mergeSchemas } from "./lib/schema-inference.js";
 import { shouldCapture, sanitizeHeaders, detectAuth, detectQueryAuth } from "./lib/security-filters.js";
 import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
 import { buildFixtures, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/fixture-anonymizer.js";
+import { urlParams, typedParamValue } from "./lib/form-params.js";
 import {
-  CATEGORIES, CATEGORY_BY_ID, childPath, itemPath, emptyRules, parseRules, mergeRules, ruleFor,
+  BODY_KINDS, CATEGORIES, CATEGORY_BY_ID, childPath, itemPath, emptyRules, parseRules, mergeRules, ruleFor,
   fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker
 } from "./lib/sensitive-categories.js";
 
@@ -540,7 +541,8 @@ function renderDetail(key) {
     <span class="detail-path">${escHtml(ep.path)}</span>
     <button class="btn btn-sm" id="btnInspect" title="Deep inspection view" style="margin-left:auto;font-size:11px">🔍 Inspect</button>
     <button class="btn btn-send btn-sm" id="btnEditResend" title="Edit and resend this request">✎ Edit &amp; Resend</button>
-  </div>`;
+  </div>
+  <div class="sens-hint">🏷 Click a value in the query parameters, request body or responses to mark it as sensitive and pick its kind.</div>`;
 
   // Server
   html += `<div class="detail-section">
@@ -587,8 +589,14 @@ function renderDetail(key) {
             <td style="color:var(--text-secondary)">${escHtml(p.example || "")}</td>
           </tr>
         `).join("")}
-      </table>
-    </div>`;
+      </table>`;
+    // Latest values, with URLs inside values (ReturnUrl) expanded; click to mark
+    const latest = ep.snapshots[ep.snapshots.length - 1];
+    const query = latest ? urlParams(latest.url) : {};
+    if (Object.keys(query).length > 0) {
+      html += `<div class="schema-block json-tree" style="margin-top:6px" ${treeAttrs("query", key, true)}>${jsonTreeHtml(query, "", "", 0, fieldRulesFor(state.sensitiveRules, "query", key))}</div>`;
+    }
+    html += `</div>`;
   }
 
   // Request body — tabbed: Body (default) | Schema
@@ -732,9 +740,10 @@ function renderDetail(key) {
     if (bodyEl) {
       const snap = [...ep.snapshots].reverse().find(s => String(s.responseStatus) === status);
       if (snap?.responseBody) {
-        let display = snap.responseBody;
-        try { display = JSON.stringify(JSON.parse(display), null, 2); } catch {}
-        bodyEl.textContent = display;
+        let parsed;
+        try { parsed = JSON.parse(snap.responseBody); } catch { parsed = undefined; }
+        if (parsed === undefined) bodyEl.textContent = snap.responseBody;
+        else fillTree(bodyEl, parsed, "response", key);
       } else {
         bodyEl.innerHTML = '<span style="color:var(--text-muted)">Response body not yet captured (will appear on next request)</span>';
       }
@@ -746,9 +755,10 @@ function renderDetail(key) {
   if (reqBodyEl) {
     const snapWithBody = [...ep.snapshots].reverse().find(s => s.body);
     if (snapWithBody?.body) {
-      let display = snapWithBody.body;
-      try { display = JSON.stringify(JSON.parse(display), null, 2); } catch {}
-      reqBodyEl.textContent = display;
+      const request = parseRequestBody(snapWithBody);
+      if ("json" in request) fillTree(reqBodyEl, request.json, "request", key);
+      else if (request.form) fillTree(reqBodyEl, request.form, "request", key, true);
+      else reqBodyEl.textContent = snapWithBody.body;
     } else {
       reqBodyEl.innerHTML = '<span style="color:var(--text-muted)">No request body captured</span>';
     }
@@ -1800,7 +1810,8 @@ function openInspector(endpointKey) {
   // Show/hide Payload tab based on method
   const payloadTab = $("inspTabs").querySelector('[data-tab="payload"]');
   if (payloadTab) {
-    const hasPayload = latestSnap?.body || ["post", "put", "patch"].includes(ep.method);
+    const hasQuery = latestSnap && Object.keys(urlParams(latestSnap.url)).length > 0;
+    const hasPayload = latestSnap?.body || hasQuery || ["post", "put", "patch"].includes(ep.method);
     payloadTab.style.display = hasPayload ? "" : "none";
   }
 
@@ -1949,7 +1960,7 @@ function renderInspPayload(ep, snap) {
       html += `<div class="insp-section">
         <div class="insp-section-title">Request Body${request.form ? " (form fields)" : ""}</div>
         ${SENS_HINT}
-        <pre class="insp-pre json-tree" data-where="request">${jsonTreeHtml(parsed, "", "", 0, fieldRulesFor(state.sensitiveRules, "request", _inspKey))}</pre>
+        <pre class="insp-pre json-tree" ${treeAttrs("request", _inspKey, Boolean(request.form))}>${jsonTreeHtml(parsed, "", "", 0, fieldRulesFor(state.sensitiveRules, "request", _inspKey))}</pre>
       </div>`;
     } else {
       html += `<div class="insp-section">
@@ -1961,15 +1972,14 @@ function renderInspPayload(ep, snap) {
     html += `<div class="insp-section"><span style="color:var(--text-muted)">No request body captured for this endpoint.</span></div>`;
   }
 
-  // Query params
-  if (ep.queryParams.length > 0) {
+  // Query params of the latest request; URLs inside values (ReturnUrl) are expanded
+  const query = snap ? urlParams(snap.url) : {};
+  if (Object.keys(query).length > 0) {
     html += `<div class="insp-section">
-      <div class="insp-section-title">Query Parameters (${ep.queryParams.length})</div>
-      <table class="insp-header-table">`;
-    for (const p of ep.queryParams) {
-      html += `<tr><td>${escHtml(p.name)}</td><td>${escHtml(p.example || p.schema?.type || "string")}</td></tr>`;
-    }
-    html += `</table></div>`;
+      <div class="insp-section-title">Query Parameters</div>
+      ${SENS_HINT}
+      <pre class="insp-pre json-tree" ${treeAttrs("query", _inspKey, true)}>${jsonTreeHtml(query, "", "", 0, fieldRulesFor(state.sensitiveRules, "query", _inspKey))}</pre>
+    </div>`;
   }
 
   html += `</div>`;
@@ -2011,7 +2021,7 @@ function renderInspResponse(ep, snap) {
       html += `<pre class="insp-pre" id="inspRespBody">${escHtml(respSnap.responseBody)}</pre>`;
     } else {
       html += SENS_HINT;
-      html += `<pre class="insp-pre json-tree" id="inspRespBody" data-where="response">${jsonTreeHtml(parsed, "", "", 0, fieldRulesFor(state.sensitiveRules, "response", _inspKey))}</pre>`;
+      html += `<pre class="insp-pre json-tree" id="inspRespBody" ${treeAttrs("response", _inspKey)}>${jsonTreeHtml(parsed, "", "", 0, fieldRulesFor(state.sensitiveRules, "response", _inspKey))}</pre>`;
     }
   } else if (respSnap) {
     html += `<pre class="insp-pre" id="inspRespBody"><span style="color:var(--text-muted)">Response body not yet captured (will appear on next request)</span></pre>`;
@@ -2070,7 +2080,7 @@ function renderSensitiveRulesList() {
   const label = (id) => escText(CATEGORY_BY_ID.get(id).label);
   let rows = "";
 
-  for (const where of ["response", "request"]) {
+  for (const where of BODY_KINDS) {
     for (const [path, id] of Object.entries(fieldRulesFor(rules, where, _inspKey) || {})) {
       rows += `<tr><td>${where}: ${escText(path || "(root)")}</td><td>${label(id)} — this endpoint
         <button class="insp-reveal-btn" data-remove-field="${escText(path)}" data-where="${where}" title="Remove mark">✕</button></td></tr>`;
@@ -2129,9 +2139,28 @@ function saveSensitiveRules() {
   });
 }
 
-/** Re-render the open inspector tab when it shows marks. */
+/** Re-render the views that show marks: the open inspector tab and the detail panel. */
 function rerenderMarkedTab() {
   if (_inspKey && (_inspTab === "response" || _inspTab === "payload")) renderInspectorTab(_inspTab);
+  if (state.selectedKey && state.endpoints.has(state.selectedKey)) renderDetail(state.selectedKey);
+}
+
+/**
+ * Attributes that make a container a markable tree: values inside are
+ * clickable, and the picker knows the endpoint and body kind.
+ * `params` marks query strings and form bodies, whose values are text.
+ */
+function treeAttrs(where, endpointKey, params = false) {
+  return `data-where="${where}" data-endpoint="${escText(endpointKey)}"${params ? ' data-params="1"' : ""}`;
+}
+
+/** Fill an existing element with a markable tree. */
+function fillTree(el, value, where, endpointKey, params = false) {
+  el.classList.add("json-tree");
+  el.dataset.where = where;
+  el.dataset.endpoint = endpointKey;
+  if (params) el.dataset.params = "1";
+  el.innerHTML = jsonTreeHtml(value, "", "", 0, fieldRulesFor(state.sensitiveRules, where, endpointKey));
 }
 
 function sensitiveRulesChanged() {
@@ -2146,21 +2175,27 @@ chrome.storage.local.get(RULES_STORAGE_KEY).then(stored => {
 }).catch(err => console.error("[Jnator] Loading sensitive fields failed:", err));
 
 const $sensPicker = $("sensitivePicker");
-/** @type {{ path: string, key: string, where: import("./lib/sensitive-categories.js").BodyKind }|null} */
+/** @type {{ path: string, key: string, where: import("./lib/sensitive-categories.js").BodyKind, endpointKey: string }|null} */
 let _sensTarget = null;
 
 function openSensitivePicker(span) {
-  const ep = state.endpoints.get(_inspKey);
-  if (!ep) return;
+  const tree = span.closest("[data-where]");
+  const endpointKey = tree.dataset.endpoint;
+  if (!state.endpoints.has(endpointKey)) return;
 
   let value;
   try { value = JSON.parse(span.textContent); } catch { return; }
 
   const path = span.dataset.path;
   const key = span.dataset.key;
-  const where = span.closest("[data-where]").dataset.where;
-  const rule = ruleFor(state.sensitiveRules, fieldRulesFor(state.sensitiveRules, where, _inspKey), path, key);
-  const automatic = createAnonymizer().anonymizeValue(value, key);
+  const where = tree.dataset.where;
+  const isParams = tree.dataset.params === "1";
+  const rule = ruleFor(state.sensitiveRules, fieldRulesFor(state.sensitiveRules, where, endpointKey), path, key);
+  const anonymizer = createAnonymizer();
+  const automatic = isParams && typeof value === "string"
+    ? anonymizer.anonymizeParamText(value, key)
+    : anonymizer.anonymizeValue(value, key);
+  const markerValue = isParams && typeof value === "string" ? typedParamValue(value) : value;
 
   let html = `<div class="sens-picker-title">${where}: ${escText(path || "(root)")}</div>
     <div class="sens-picker-auto">Without a mark: <code>${escText(JSON.stringify(automatic))}</code></div>
@@ -2170,7 +2205,7 @@ function openSensitivePicker(span) {
     <div class="sens-picker-list">`;
   for (const c of CATEGORIES) {
     const active = rule?.id === c.id ? " active" : "";
-    const marker = c.id === "keep" ? "real value" : typeMarker(value, c.id);
+    const marker = c.id === "keep" ? "real value" : typeMarker(markerValue, c.id);
     html += `<button class="sens-cat${active}" data-cat="${c.id}">${escText(c.label)}<code>${escText(String(marker))}</code></button>`;
   }
   html += `</div>`;
@@ -2178,7 +2213,7 @@ function openSensitivePicker(span) {
 
   $sensPicker.innerHTML = html;
   $sensPicker.classList.add("open");
-  _sensTarget = { path, key, where };
+  _sensTarget = { path, key, where, endpointKey };
 
   // Below the value, kept inside the window
   const rect = span.getBoundingClientRect();
@@ -2197,24 +2232,24 @@ function closeSensitivePicker() {
 
 $sensPicker.addEventListener("click", (e) => {
   if (!_sensTarget) return;
-  const { path, key, where } = _sensTarget;
+  const { path, key, where, endpointKey } = _sensTarget;
   const rules = state.sensitiveRules;
 
   const catBtn = e.target.closest("[data-cat]");
   if (catBtn) {
     if ($("sensScopeKey").checked && key) {
       setKeyRule(rules, key, catBtn.dataset.cat);
-      deleteFieldRule(rules, where, _inspKey, path); // a field rule would hide the key rule here
+      deleteFieldRule(rules, where, endpointKey, path); // a field rule would hide the key rule here
     } else {
-      setFieldRule(rules, where, _inspKey, path, catBtn.dataset.cat);
+      setFieldRule(rules, where, endpointKey, path, catBtn.dataset.cat);
     }
     sensitiveRulesChanged();
     return;
   }
 
   if (e.target.closest("[data-remove]")) {
-    const rule = ruleFor(rules, fieldRulesFor(rules, where, _inspKey), path, key);
-    if (rule?.scope === "field") deleteFieldRule(rules, where, _inspKey, path);
+    const rule = ruleFor(rules, fieldRulesFor(rules, where, endpointKey), path, key);
+    if (rule?.scope === "field") deleteFieldRule(rules, where, endpointKey, path);
     else if (rule?.scope === "key") deleteKeyRule(rules, key);
     sensitiveRulesChanged();
   }
@@ -2243,16 +2278,17 @@ $inspContent.addEventListener("click", (e) => {
   if (removeKey) {
     deleteKeyRule(state.sensitiveRules, removeKey.dataset.removeKey);
     sensitiveRulesChanged();
-    return;
-  }
-  const valueSpan = e.target.closest(".json-tree .jv");
-  if (valueSpan) {
-    e.stopPropagation();
-    openSensitivePicker(valueSpan);
   }
 });
 
+// Value clicks in any markable tree (detail panel and inspector) open the picker;
+// other clicks outside the picker close it.
 document.addEventListener("click", (e) => {
+  const valueSpan = e.target.closest(".json-tree .jv");
+  if (valueSpan) {
+    openSensitivePicker(valueSpan);
+    return;
+  }
   if (_sensTarget && !e.target.closest("#sensitivePicker")) closeSensitivePicker();
 });
 

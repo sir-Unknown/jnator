@@ -12,6 +12,7 @@ import { normalizePath, parseQueryParams, extractBaseUrl } from "../lib/normaliz
 import { inferSchema, mergeSchemas } from "../lib/schema-inference.js";
 import { generateSpec } from "../lib/openapi-generator.js";
 import { buildFixtures, buildOriginals } from "../lib/fixture-anonymizer.js";
+import { shouldCapture } from "../lib/security-filters.js";
 import {
   emptyRules, parseRules, mergeRules, setFieldRule, setKeyRule, typeMarker
 } from "../lib/sensitive-categories.js";
@@ -23,7 +24,10 @@ function capture(requests) {
   const endpoints = new Map();
   let timestamp = Date.UTC(2026, 0, 1);
 
-  for (const { method = "get", url, status = 200, response, request, contentType = "application/json" } of requests) {
+  for (const {
+    method = "get", url, status = 200, response, responseText, responseHeaders = [], request,
+    contentType = "application/json"
+  } of requests) {
     const parsedUrl = new URL(url);
     const { normalized, params } = normalizePath(parsedUrl.pathname);
     const key = `${method} ${normalized}`;
@@ -52,7 +56,8 @@ function capture(requests) {
       : contentType === "application/json" ? JSON.stringify(request) : request;
     ep.snapshots.push({
       url, method: method.toUpperCase(), headers: [{ name: "Content-Type", value: contentType }], body,
-      responseStatus: status, responseBody: response === undefined ? null : JSON.stringify(response),
+      responseStatus: status, responseHeaders,
+      responseBody: response !== undefined ? JSON.stringify(response) : responseText ?? null,
       timestamp: timestamp += 1000
     });
   }
@@ -102,7 +107,8 @@ test("fixtures replace values by type markers and keep null and empty strings", 
   assertNoSecrets(doc);
 
   const userFixture = doc.fixtures.find(f => f.path === "/api/users/{userId}");
-  assert.equal(userFixture.url, `${API}/api/users/<int>?q=<str:10>`);
+  assert.equal(userFixture.url, `${API}/api/users/<int>`);
+  assert.deepEqual(asJson(userFixture.query), { q: "<str:10>" });
   assert.deepEqual(asJson(userFixture.responseBody), {
     id: "<int>", displayName: "<str:10>", email: "<str:18>", password: "<secret>",
     ratio: "<float>", active: "<bool>", avatar: null, nickname: "",
@@ -127,7 +133,7 @@ test("marks append the category, keep real values, and apply to request and resp
   const userFixture = doc.fixtures.find(f => f.path === "/api/users/{userId}");
   assert.equal(userFixture.responseBody.displayName, "<str:10:name>");
   assert.equal(userFixture.responseBody.roles[0].type, 3);
-  assert.equal(userFixture.url, `${API}/api/users/<int>?q=<str:10:name>`);
+  assert.deepEqual(asJson(userFixture.query), { q: "<str:10:name>" });
 
   const post = doc.fixtures.find(f => f.path === "/api/posts");
   assert.deepEqual(asJson(post.requestBody), { title: "<str:10:text>", schoolId: "<int>" });
@@ -163,10 +169,69 @@ test("rules from storage or an import drop unknown categories and treat any fiel
   assert.deepEqual(JSON.parse(JSON.stringify(rules)), JSON.parse(`{
     "response": { "get /a": { "name": "name" } },
     "request": { "post /a": { "__proto__": "secret" } },
+    "query": {},
     "keys": { "constructor": "keep" }
   }`));
   assert.equal(mergeRules(rules, { keys: { title: "text" } }), 1);
   assert.equal(mergeRules(rules, "not rules"), 0);
+});
+
+test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes stay out", () => {
+  const LOGIN = "https://login.example.test";
+  const returnUrl = "/connect/authorize/callback?client_id=eu.app&redirect_uri=https%3A%2F%2Fapp.example.test%2Fcallback.html&scope=openid%20api&code_challenge=abc123";
+  const loginUrl = `${LOGIN}/Account/Login?ReturnUrl=${encodeURIComponent(returnUrl)}`;
+  const html = { name: "Content-Type", value: "text/html; charset=utf-8" };
+
+  const page = {
+    request: { url: loginUrl, method: "GET", headers: [{ name: "Sec-Fetch-Dest", value: "document" }] },
+    response: { status: 200, headers: [html] }
+  };
+  assert.ok(shouldCapture(page), "login page");
+  assert.ok(shouldCapture({ ...page, request: { ...page.request, headers: [] }, _resourceType: "document" }), "document by resource type");
+  assert.ok(!shouldCapture({ ...page, request: { ...page.request, headers: [] } }), "HTML fragment");
+  assert.ok(shouldCapture({ ...page, request: { ...page.request, headers: [] }, response: { status: 302, headers: [html] } }), "redirect");
+
+  const endpoints = capture([
+    { url: loginUrl, responseText: "<html>login</html>", responseHeaders: [html] },
+    {
+      method: "post", url: loginUrl, status: 302, contentType: "application/x-www-form-urlencoded",
+      request: `Username=jan&Password=geheim&ReturnUrl=${encodeURIComponent(returnUrl)}`,
+      responseHeaders: [{ name: "Location", value: returnUrl }]
+    },
+    {
+      url: `${LOGIN}${returnUrl}`, status: 302,
+      responseHeaders: [{ name: "Location", value: "https://app.example.test/callback.html?code=SECRETCODE&state=xyz" }]
+    }
+  ]);
+
+  const rules = emptyRules();
+  setKeyRule(rules, "client_id", "keep");
+  setKeyRule(rules, "scope", "keep");
+  const doc = buildFixtures(endpoints, { rules });
+  const text = JSON.stringify(doc);
+  for (const secret of ["geheim", "SECRETCODE", "abc123", "jan", "xyz"]) assert.ok(!text.includes(secret), `leaked ${secret}`);
+
+  const expandedReturnUrl = {
+    url: "/connect/authorize/callback",
+    query: { client_id: "eu.app", redirect_uri: "<str:38>", scope: "openid api", code_challenge: "<str:6>" }
+  };
+  const [loginPage, loginPost] = doc.fixtures.filter(f => f.path === "/Account/Login");
+  assert.deepEqual(asJson(loginPage.query), { ReturnUrl: expandedReturnUrl });
+  assert.equal(loginPage.responseContentType, "text/html; charset=utf-8");
+  assert.equal(loginPage.responseBody, "<str:18>");
+
+  assert.deepEqual(asJson(loginPost.requestForm), { Username: "<str:3>", Password: "<secret>", ReturnUrl: expandedReturnUrl });
+  assert.equal(loginPost.redirect.url, `${LOGIN}/connect/authorize/callback`);
+  assert.equal(loginPost.redirect.query.client_id, "eu.app");
+
+  const callback = doc.fixtures.find(f => f.path === "/connect/authorize/callback");
+  assert.deepEqual(asJson(callback.redirect), {
+    url: "https://app.example.test/callback.html",
+    query: { code: "<str:10>", state: "<str:3>" }
+  });
+
+  const original = buildOriginals(endpoints).responses.find(o => o.path === "/connect/authorize/callback");
+  assert.equal(original.redirect, "https://app.example.test/callback.html?code=SECRETCODE&state=xyz");
 });
 
 test("type markers count characters, not UTF-16 units", () => {

@@ -53,8 +53,9 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
     {
       "method": "GET",
       "path": "/api/users/{userId}",
-      "url": "https://api.example.com/api/users/<int>?limit=<int>",
+      "url": "https://api.example.com/api/users/<int>",
       "status": 200,
+      "query": { "limit": "<int>" },
       "responseBody": {
         "id": "<int>",
         "displayName": "<str:10:name>",
@@ -77,13 +78,34 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 | `null`, `""` | unchanged, like Home Assistant's redaction |
 | sensitive key (`password`, `token`, …) | `<secret>` |
 
-The original value is gone; for text only the length remains. Dynamic path segments and query values in `url` get markers too. Object keys that are data (ids, dates, names) are replaced by markers. Arrays are cut to 3 items.
+The original value is gone; for text only the length remains. Dynamic path segments in `url` get markers too. Object keys that are data (ids, dates, names) are replaced by markers. Arrays are cut to 3 items.
 
-Tick **+ originals** next to **↓ Fixtures** to also save the unmodified responses in a separate file, `jnator-<date>.original.json`, for reference. It holds the same responses in the same order as the fixtures file (entry *i* belongs to fixture *i*), with the real URL, capture time and complete response body; request bodies and headers are left out. That file contains real personal data: keep it on your machine and do not share or commit it. The choice is remembered.
+Query strings (`query`) and form-encoded request bodies (`requestForm`) are structured params. A param that holds a URL with its own query string, like the `ReturnUrl` of an OAuth login page, is expanded:
+
+```json
+{
+  "method": "GET",
+  "path": "/Account/Login",
+  "url": "https://login.example.com/Account/Login",
+  "status": 200,
+  "query": {
+    "ReturnUrl": {
+      "url": "/connect/authorize/callback",
+      "query": { "client_id": "<str:23>", "redirect_uri": "<str:39>", "response_type": "<str:4>", "scope": "<str:19>", "state": "<str:32>", "code_challenge": "<str:43>" }
+    }
+  },
+  "responseContentType": "text/html; charset=utf-8",
+  "responseBody": "<str:5120>"
+}
+```
+
+Pages (HTML) keep their content type, the body becomes `<str:N>`. A redirect records its target as `redirect: { url, query }`, so an authorization `code` in a callback URL becomes `<str:N>`. Mark `client_id`, `scope` and similar as **Not sensitive** to keep them.
+
+Tick **+ originals** next to **↓ Fixtures** to also save the unmodified responses in a separate file, `jnator-<date>.original.json`, for reference. It holds the same responses in the same order as the fixtures file (entry *i* belongs to fixture *i*), with the real URL, query params, redirect target, capture time and complete response body; request bodies and headers are left out. That file contains real personal data: keep it on your machine and do not share or commit it. The choice is remembered.
 
 ### Marking Sensitive Fields
 
-In the inspector's **Response** or **Payload** tab, click a value to give it a category. The category is appended to the marker, so you can see what the value was: `<str:10:name>`, `<int:id>`. When an endpoint returned several status codes, click a status chip above the response to see and mark the latest response with that status.
+Click a value to give it a category: in the endpoint details (request body, query parameters, responses) or in the inspector's **Response** and **Payload** tabs. The category is appended to the marker, so you can see what the value was: `<str:10:name>`, `<int:id>`. When an endpoint returned several status codes, click a status chip above the response to see and mark the latest response with that status.
 
 | Category | Example marker |
 | --- | --- |
@@ -101,9 +123,9 @@ In the inspector's **Response** or **Payload** tab, click a value to give it a c
 | Secret / token | `<secret>` |
 | Not sensitive (keep value) | the real value |
 
-A mark applies to that field path in that endpoint's response or request body (`values[].author.displayName`), or, with **Every "…" field on all endpoints**, to every field with that name in requests, responses and query strings. Form-encoded request bodies are shown and marked as fields. Use **Not sensitive** for codes a test needs, such as a `type` or `status`. The picker shows the marker for each category and the marker without a mark. The OpenAPI export adds `x-sensitive: "<category>"` to marked fields.
+A mark applies to that field path in that endpoint's response, request body or query (`values[].author.displayName`, `ReturnUrl.query.client_id`), or, with **Every "…" field on all endpoints**, to every field with that name in requests, responses and query strings. Form-encoded request bodies and query strings are shown and marked as params. Use **Not sensitive** for codes a test needs, such as a `type` or `status`. The picker shows the marker for each category and the marker without a mark. The OpenAPI export adds `x-sensitive: "<category>"` to marked fields.
 
-Marks are listed under the body, persist in `chrome.storage.local` and are not removed by **Clear**. **↓ Export marks** downloads all marks as `jnator-sensitive-fields-<date>.json`; **↑ Import marks** adds the marks from such a file, replacing marks for the same field. The file holds endpoint paths, field names and categories, no values.
+Marks are listed in the inspector under the body, persist in `chrome.storage.local` and are not removed by **Clear**. **↓ Export marks** downloads all marks as `jnator-sensitive-fields-<date>.json`; **↑ Import marks** adds the marks from such a file, replacing marks for the same field. The file holds endpoint paths, field names and categories, no values.
 
 ## Screenshots
 
@@ -147,6 +169,7 @@ Marks are listed under the body, persist in `chrome.storage.local` and are not r
 - **Only while DevTools is open.** There is no background capture: capture runs in the panel through `chrome.devtools.network.onRequestFinished`, which only fires while DevTools is open.
 - **After you open the Jnator tab once.** Chrome loads the panel the first time you select it. From then on it keeps capturing while you use other DevTools tabs (Elements, Network, Console), as long as DevTools stays open.
 - **Only the inspected browser tab.** Other tabs are not captured.
+- **API calls, pages and redirects.** JSON and other API responses, page navigations (including login pages and form posts) and redirects are captured. Scripts, styles, images, fonts and HTML fragments are skipped.
 - **Earlier requests from the Network panel.** When the panel loads, Jnator imports the requests DevTools already recorded since it was opened (`chrome.devtools.network.getHAR()`). Requests made before DevTools opened are missing: open DevTools first, then reload the page or sign in.
 - **Lost when DevTools closes.** Captured endpoints and responses live in memory only; export before you close DevTools. Sensitive field marks and the **+ originals** choice are kept in `chrome.storage.local`.
 
