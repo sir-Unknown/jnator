@@ -257,6 +257,13 @@
     .values-group-mark .values-row-category { max-width: 280px; }
     .values-table tr.values-band td { background: rgba(108, 180, 238, 0.07); }
     .values-table tr.values-spacer td { height: 14px; padding: 0; border: 0; background: transparent; }
+    /* Values tab: everything above the rows stays; only the rows scroll, below the column titles */
+    .detail-panel[data-active-tab="values"] { display: flex; flex-direction: column; overflow: hidden; }
+    .detail-panel[data-active-tab="values"] > * { flex-shrink: 0; }
+    .detail-panel[data-active-tab="values"] #detailSections { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+    .detail-panel[data-active-tab="values"] #valuesTab:not([hidden]) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin-bottom: 0; }
+    .values-scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
+    .values-table th { position: sticky; top: 0; z-index: 1; background: var(--bg-primary); }
     .values-table td.values-text { font-family: var(--mono); overflow-wrap: anywhere; max-width: 340px; }
     .values-row-category { max-width: 150px; }
     .overview-source { color: var(--text-muted); font-size: 10px; }

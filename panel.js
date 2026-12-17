@@ -908,7 +908,8 @@ function renderValuesTab() {
       <span class="overview-source" id="valuesSelected" role="status"></span>
     </div>
     ${categoryFormHtml("values")}
-    <div id="valuesList"></div>`;
+    <div id="valuesNote"></div>
+    <div id="valuesList" class="values-scroll"></div>`;
   renderValuesList();
 }
 
@@ -974,14 +975,17 @@ function renderValuesList() {
   });
 
   const occurrences = matching.reduce((sum, v) => sum + v.count, 0);
-  $("valuesList").innerHTML = `<p class="overview-note">${matching.length} unique value${matching.length === 1 ? "" : "s"}
+  $("valuesNote").innerHTML = `<p class="overview-note">${matching.length} unique value${matching.length === 1 ? "" : "s"}
       (${occurrences} occurrences) in ${endpointOnly ? "this endpoint" : "all endpoints"}${matching.length > VALUES_LIMIT
         ? `; the first ${VALUES_LIMIT} are shown, filter to narrow down` : ""}.
       ${automaticSecrets ? `${automaticSecrets} value${automaticSecrets === 1 ? "" : "s"} in secret fields ${automaticSecrets === 1 ? "is" : "are"} not listed.` : ""}
-      Marked values stay hidden; Hide values conceals the whole list.</p>
-    ${visible.length ? `<table class="param-table values-table">
-      <tr><th><input type="checkbox" data-values-all aria-label="Select all shown"></th><th>Value</th><th>Type</th><th>Count</th><th>Where</th><th>Marked</th></tr>
-      ${rows}</table>` : `<p class="overview-note">No values match.</p>`}`;
+      Marked values stay hidden; Hide values conceals the whole list.</p>`;
+  // The rows scroll under the column titles; the list element stays, so the scroll position survives a re-render
+  $("valuesList").innerHTML = visible.length
+    ? `<table class="param-table values-table">
+      <tr><th></th><th>Value</th><th>Type</th><th>Count</th><th>Where</th><th>Marked</th></tr>
+      ${rows}</table>`
+    : `<p class="overview-note">No values match.</p>`;
   const toggle = $detail.querySelector("[data-values-toggle]");
   toggle.textContent = view.shown ? "🙈 Hide values" : "👁 Show values";
   toggle.setAttribute("aria-pressed", String(view.shown));
@@ -996,8 +1000,6 @@ function selectedValues() {
 function updateValuesSelection() {
   const chosen = selectedValues().length;
   $("valuesSelected").textContent = chosen ? `${chosen} selected` : "";
-  const all = $detail.querySelector("[data-values-all]");
-  if (all) all.checked = chosen > 0 && chosen === valuesView.visible.length;
 }
 
 function setValuesSelected(values, selected) {
@@ -1029,9 +1031,12 @@ function applyValuesMark() {
 
 /** Marking rebuilds the detail view; the list stays where the user is working. */
 function keepScroll(action) {
-  const top = $detail.scrollTop;
+  const outer = $detail.scrollTop;
+  const top = $("valuesList")?.scrollTop ?? 0;
   action();
-  $detail.scrollTop = top;
+  $detail.scrollTop = outer;
+  const list = $("valuesList"); // the rebuild made a new one
+  if (list) list.scrollTop = top;
 }
 
 $detail.addEventListener("click", (e) => {
@@ -1073,8 +1078,7 @@ $detail.addEventListener("change", (e) => {
     setValueRule(state.sensitiveRules, value.text, target.value);
     keepScroll(sensitiveRulesChanged);
     showToast(`Marked this value everywhere as ${categoryById(state.sensitiveRules, target.value).label}`);
-  } else if (target.matches("[data-values-all]")) setValuesSelected(valuesView.visible, target.checked);
-  else if (target.matches("[data-values-group]")) {
+  } else if (target.matches("[data-values-group]")) {
     const group = groupValues(valuesView.visible, valuesView.group)[Number(target.dataset.valuesGroup)];
     setValuesSelected(group.values, target.checked);
   } else if (target.matches("[data-values-row]")) {
