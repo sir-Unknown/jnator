@@ -2232,7 +2232,8 @@ function exportMaskedExamples(endpoints, name) {
   const doc = buildMaskedExamples(endpoints, {
     rules: state.sensitiveRules,
     compactArrays: $("optCompactArrays").checked,
-    urlStructure: $("optUrlStructure").checked
+    urlStructure: $("optUrlStructure").checked,
+    linkIds: $("optLinkIds").checked
   });
   if (doc.examples.length === 0) {
     showToast("No responses captured for these endpoints");

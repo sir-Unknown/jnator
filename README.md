@@ -78,12 +78,14 @@ All exports of the visible endpoints are in the **↓ Export** menu at the top r
 | Value | Marker |
 | --- | --- |
 | text of N characters | `<str:N>` |
-| UUID (`8-4-4-4-12` hex digits) | `<uuid>` |
+| UUID (`8-4-4-4-12` hex digits) | `<uuid>`, or `<uuid#1>` when linked |
 | integer | `<int>` |
 | decimal number | `<float>` |
 | boolean | `<bool>` |
 | `null`, `""` | unchanged, like Home Assistant's redaction |
 | sensitive key (`password`, `token`, …) | `<secret>` |
+
+**Linking equal ids.** Identifiers get a number after the type, per distinct value within one masked file: `<uuid#1>`, `<int#2>`, `<str:8#3>`. The same id therefore shows as the same marker wherever it occurs (response bodies, request bodies, forms, query strings, the example `url` and URLs inside values), so records can be mapped to each other without revealing the id. Linked are UUIDs (any case), values of identifier fields (`id`, `userId`, `user_id`, `userID`, `uuid`, `guid`; not words that merely end in "id", such as `valid`), values marked with the **Identifier** category, and dynamic id or UUID path segments. `5` and `"5"` are the same id; a category follows the number (`<int#2:id>`). Everything else, such as ages, counts and names, stays unlinked. Numbers are handed out in file order, are only valid within that file, and cannot be turned back into the id. Linking shows which values are equal (and how often ids repeat), so switch **Link equal ids** off in **↓ Export** if even that is too much.
 
 The original value is gone; for text only the length remains. Dynamic path segments in `url` get markers too. Object keys that are data (ids, dates, names) are replaced by markers. By default, JSON arrays are cut to their first 3 items.
 

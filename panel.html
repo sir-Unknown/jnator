@@ -642,6 +642,10 @@
           <span><input type="checkbox" id="optUrlStructure" checked> Keep URL structure</span>
           <span class="menu-hint">hosts, static paths and parameter names stay readable</span>
         </label>
+        <label class="menu-item" title="Masked examples only: identifiers (UUIDs, fields like id and userId, the Identifier category, id path segments) get a number per distinct value, e.g. &lt;uuid#1&gt;, &lt;int#2&gt;, so equal ids can be mapped. Numbers are per file.">
+          <span><input type="checkbox" id="optLinkIds" checked> Link equal ids</span>
+          <span class="menu-hint">equal ids share a number: &lt;uuid#1&gt;</span>
+        </label>
         <div class="menu-sep"></div>
         <div class="menu-section" id="selectionMenuHint">Use ☐ Select endpoints to pick endpoints</div>
         <button class="menu-item" id="btnExportSelApi" role="menuitem" disabled>Save API Description of Selection</button>

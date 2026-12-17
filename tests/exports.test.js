@@ -106,7 +106,7 @@ test("schema marks nullable fields and keeps required to keys present in every s
 });
 
 test("masked examples replace values by type markers and keep null and empty strings", () => {
-  const doc = buildMaskedExamples(sampleEndpoints());
+  const doc = buildMaskedExamples(sampleEndpoints(), { linkIds: false });
   assertNoSecrets(doc);
 
   const userExample = doc.examples.find(f => f.path === "/api/users/{userId}");
@@ -132,7 +132,7 @@ test("marks append the category, keep real values, and apply to request and resp
   setKeyRule(rules, "q", "name");
 
   const endpoints = sampleEndpoints();
-  const doc = buildMaskedExamples(endpoints, { rules });
+  const doc = buildMaskedExamples(endpoints, { rules, linkIds: false });
   const userExample = doc.examples.find(f => f.path === "/api/users/{userId}");
   assert.equal(userExample.responseBody.displayName, "<str:10:name>");
   assert.equal(userExample.responseBody.roles[0].type, 3);
@@ -305,7 +305,7 @@ test("an exact value is marked in every key, body kind and endpoint, and only wh
     { method: "post", url: `${API}/b`, request: { author: "Jan Jansen", note: "Jan Jansen wrote" }, response: { ok: true } },
     { method: "post", url: `${API}/c`, contentType: "application/x-www-form-urlencoded", request: "who=Jan%20Jansen&n=1", response: { ok: true } }
   ]);
-  const doc = buildMaskedExamples(endpoints, { rules });
+  const doc = buildMaskedExamples(endpoints, { rules, linkIds: false });
   const [a, b, c] = ["/a", "/b", "/c"].map(path => doc.examples.find(e => e.path === path));
   assert.deepEqual(asJson(a.query), { owner: "<str:10:name>", n: "<int:id>" });
   assert.deepEqual(asJson(a.responseBody), {
@@ -350,12 +350,13 @@ test("absolute URLs keep their structure readable: static parts stay, data is ma
   setKeyRule(rules, "email", "email");
   const url = "https://user:pw@cdn.example.test:8443/files/6f9619ff-8b86-d011-b42d-00c04fc964ff/photo.png?size=64&sig=abcdefghijklmnop&flag&email=jan%40sample.example&access_token=t0k#frag";
   const endpoints = capture([{ url: `${API}/u`, response: { avatar: url, path: "/just/a/path", mail: "mailto:jan@sample.example", text: "see https://cdn.example.test/x now", empty: "https://" } }]);
-  const body = options => buildMaskedExamples(endpoints, options).examples[0].responseBody;
+  const body = options => buildMaskedExamples(endpoints, { linkIds: false, ...options }).examples[0].responseBody;
   assert.deepEqual(asJson(body({ rules })), {
     avatar: "https://<str:4>:<secret>@cdn.example.test:8443/files/<uuid>/photo.png?size=<int>&sig=<str:16>&flag&email=<str:18:email>&access_token=<secret>#<str:4>",
     path: "<str:12>", mail: "<str:25>", text: "<str:34>", empty: "https://"
   });
   assert.equal(body({ urlStructure: false }).avatar, `<str:${url.length}>`);
+  assert.ok(body({ rules, linkIds: true }).avatar.includes("/files/<uuid#1>/"));
   assert.ok(!/jan|abcdefghijklmnop|6f9619ff|pw@|t0k/.test(JSON.stringify(body({ rules }))));
 });
 
@@ -500,11 +501,11 @@ test("compact arrays remove repeated structures and retain late and nested varia
   values.push({ label: "different length", items: [{ code: 3 }], id: 1001 });
   values.push({ id: 1002, items: [], label: "same", optional: null });
   const endpoints = capture([{ method: "post", url: `${API}/bulk`, request: { values }, response: { values } }]);
-  const ordinary = buildMaskedExamples(endpoints);
+  const ordinary = buildMaskedExamples(endpoints, { linkIds: false });
   assert.equal(ordinary.arrayMode, "first-3-items");
   assert.equal(ordinary.examples[0].responseBody.values.length, 3);
 
-  const compact = buildMaskedExamples(endpoints, { compactArrays: true });
+  const compact = buildMaskedExamples(endpoints, { compactArrays: true, linkIds: false });
   assert.equal(compact.arrayMode, "unique-structures");
   const expected = [
     { id: "<int>", items: [{ code: "<int>" }], label: "<str:4>" },
@@ -552,7 +553,46 @@ test("UUIDs get a <uuid> marker, with the category appended; other 36-character 
     assert.equal(typeMarker(notUuid), `<str:${notUuid.length}>`, notUuid);
   }
   const endpoints = capture([{ url: `${API}/o`, response: { id, nested: [id], note: `id ${id}` } }]);
-  assert.deepEqual(asJson(buildMaskedExamples(endpoints).examples[0].responseBody), { id: "<uuid>", nested: ["<uuid>"], note: "<str:39>" });
+  assert.deepEqual(asJson(buildMaskedExamples(endpoints, { linkIds: false }).examples[0].responseBody), { id: "<uuid>", nested: ["<uuid>"], note: "<str:39>" });
+});
+
+test("equal identifiers share a number across bodies, queries, forms and URLs; other values stay unlinked", () => {
+  const rules = emptyRules();
+  setKeyRule(rules, "ref", "id");
+  const u1 = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+  const u2 = "7a9619ff-8b86-d011-b42d-00c04fc964aa";
+  const endpoints = capture([
+    {
+      url: `${API}/users/4242424/files/${u1.toUpperCase()}?userId=4242424&page=4242424&ref=abc`,
+      response: { id: 4242424, ownerId: "4242424", owner_uuid: u1, other: u2, age: 4242424, count: 7, ref: "abc", refs: ["abc"], ratio: 1.5, name: "n", password: "p" },
+      request: undefined
+    },
+    { method: "post", url: `${API}/posts`, contentType: "application/x-www-form-urlencoded", request: `userId=7&link=${encodeURIComponent(`https://cdn.example.test/u/${u2}/x`)}`, response: { id: 7, parentId: null, emptyId: "" } }
+  ]);
+  const doc = buildMaskedExamples(endpoints, { rules });
+  const [posts, user] = [doc.examples.find(e => e.path === "/posts"), doc.examples.find(e => e.path.startsWith("/users"))];
+  assert.equal(user.url, `${API}/users/<int#1>/files/<uuid#2>`);
+  assert.deepEqual(asJson(user.query), { userId: "<int#1>", page: "<int>", ref: "<str:3#3:id>" });
+  assert.deepEqual(asJson(user.responseBody), {
+    id: "<int#1>", ownerId: "<str:7#1>", owner_uuid: "<uuid#2>", other: "<uuid#4>", age: "<int>", count: "<int>",
+    ref: "<str:3#3:id>", refs: ["<str:3>"], ratio: "<float>", name: "<str:1>", password: "<secret>"
+  });
+  assert.deepEqual(asJson(posts.requestForm), { userId: "<int#5>", link: "https://cdn.example.test/u/<uuid#4>/x" });
+  assert.deepEqual(asJson(posts.responseBody), { id: "<int#5>", parentId: null, emptyId: "" });
+  assert.match(JSON.stringify(doc.note), /#n after the type/);
+
+  const off = buildMaskedExamples(endpoints, { rules, linkIds: false });
+  assert.ok(!JSON.stringify(off).includes("#"), "no link numbers when switched off");
+  assert.ok(!off.note.includes("#n"));
+  assert.equal(buildMaskedExamples(endpoints, { rules }).examples[0].path, doc.examples[0].path, "numbering is deterministic");
+  assert.deepEqual(buildMaskedExamples(endpoints, { rules }), doc);
+  assert.ok(!/4242424|6f9619ff|7a9619ff/i.test(JSON.stringify(doc)));
+});
+
+test("identifier field names are recognised by their notation, not by a trailing 'id'", async () => {
+  const { isIdentifierKey } = await import("../lib/security-filters.js");
+  for (const key of ["id", "ID", "Id", "userId", "user_id", "user-id", "userID", "uuid", "orderUuid", "guid"]) assert.ok(isIdentifierKey(key), key);
+  for (const key of ["valid", "paid", "android", "width", "identifier", "idea", "bid", "grid", "", "Idle"]) assert.ok(!isIdentifierKey(key), key);
 });
 
 test("type markers count characters, not UTF-16 units", () => {
