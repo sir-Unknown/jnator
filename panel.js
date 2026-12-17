@@ -929,7 +929,7 @@ function renderOverview(ep, endpointKey) {
 
 /** Review state of the Values tab, kept for the session. The values are shown: the tab exists to pick the sensitive ones. */
 const valuesView = {
-  scope: "all", group: "field", sort: "az", filter: "", unmarked: false, splitUrls: false, category: "",
+  group: "field", sort: "az", filter: "", unmarked: false, splitUrls: false, category: "",
   shown: true, selected: new Set(), endpointKey: null, visible: [], groups: [], matching: [], page: 0, pageCount: 1,
   revealed: new Set() // texts shown by a click on their bullets while hidden or marked; reset with the tab
 };
@@ -941,12 +941,11 @@ function renderValuesTab() {
     `<select data-values="${name}">${options.map(([value, label]) =>
       `<option value="${value}"${value === current ? " selected" : ""}>${label}</option>`).join("")}</select>`;
   $("valuesTab").innerHTML = `<div class="values-controls">
-      ${state.selectedKey ? `<label>Scope ${select("scope", view.scope, [["all", "All endpoints"], ["endpoint", "This endpoint"]])}</label>` : ""}
       <label>Group by ${select("group", view.group, [["field", "Field name"], ["type", "Type of value"], ["none", "None"]])}</label>
       <label>Order ${select("sort", view.sort, [["az", "A–Z"], ["sensitive", "Likely sensitive first"]])}</label>
       <label><input type="checkbox" data-values="splitUrls"${view.splitUrls ? " checked" : ""}> Split URLs into parts</label>
       <label><input type="checkbox" data-values="unmarked"${view.unmarked ? " checked" : ""}> Only unmarked</label>
-      <input type="search" data-values="filter" placeholder="Filter values…" value="${escText(view.filter)}" aria-label="Filter values">
+      ${state.selectedKey ? `<input type="search" data-values="filter" placeholder="Filter values…" value="${escText(view.filter)}" aria-label="Filter values">` : ""}
       <button class="btn btn-sm" data-values-toggle></button>
     </div>
     <div class="values-controls">
@@ -963,13 +962,13 @@ function renderValuesTab() {
 function renderValuesList() {
   const view = valuesView;
   const rules = state.sensitiveRules;
-  const endpointOnly = view.scope === "endpoint" && state.selectedKey;
+  const endpointOnly = state.selectedKey;
   const { values, automaticSecrets } = collectValues(visibleEndpoints(), rules, {
-    endpointKey: endpointOnly ? state.selectedKey : undefined, splitUrls: view.splitUrls
+    endpointKey: endpointOnly, splitUrls: view.splitUrls
   });
-  const needle = view.filter.trim().toLowerCase();
+  const needle = endpointOnly ? view.filter.trim().toLowerCase() : "";
   // The search bar narrows the all-endpoints list too: by the value, the field name or where it occurs
-  const search = endpointOnly ? "" : allSearch();
+  const search = allSearch();
   const searched = (v) => !search || v.text.toLowerCase().includes(search) || v.name.toLowerCase().includes(search)
     || v.fields.some(field => field.toLowerCase().includes(search));
   // Ranked before the limit: values that look personal must not be cut off by it
@@ -1163,17 +1162,12 @@ $detail.addEventListener("input", (e) => {
 // Dates are mostly harmless, but not a date of birth. One decision per field name: sensitive or not.
 
 /** Review state of the Dates tab, kept for the session. */
-const datesView = { scope: "all", filter: "", undecided: false, shown: true, fields: [] };
+const datesView = { filter: "", undecided: false, shown: true, fields: [] };
 
 function renderDatesTab() {
   const view = datesView;
-  if (!state.selectedKey) view.scope = "all";
-  const scope = state.selectedKey
-    ? `<label>Scope <select data-dates="scope">${[["all", "All endpoints"], ["endpoint", "This endpoint"]].map(([value, label]) =>
-        `<option value="${value}"${value === view.scope ? " selected" : ""}>${label}</option>`).join("")}</select></label>` : "";
   $("datesTab").innerHTML = `<div class="values-controls">
-      ${scope}
-      <input type="search" data-dates="filter" placeholder="Filter field names…" value="${escText(view.filter)}" aria-label="Filter field names">
+      ${state.selectedKey ? `<input type="search" data-dates="filter" placeholder="Filter field names…" value="${escText(view.filter)}" aria-label="Filter field names">` : ""}
       <label><input type="checkbox" data-dates="undecided"${view.undecided ? " checked" : ""}> Only undecided</label>
       <button class="btn btn-sm" data-dates-toggle></button>
     </div>
@@ -1190,11 +1184,11 @@ const isSensitiveDecision = (field) => !!field.decision && field.decision !== "k
 function renderDatesList() {
   const view = datesView;
   const rules = state.sensitiveRules;
-  const endpointOnly = view.scope === "endpoint" && state.selectedKey;
-  const needle = view.filter.trim().toLowerCase();
+  const endpointOnly = state.selectedKey;
+  const needle = endpointOnly ? view.filter.trim().toLowerCase() : "";
   // Kept, so that the number of a field in a handler is the row that was drawn
-  const search = endpointOnly ? "" : allSearch();
-  const fields = collectDateFields(visibleEndpoints(), rules, { endpointKey: endpointOnly ? state.selectedKey : undefined }).fields
+  const search = allSearch();
+  const fields = collectDateFields(visibleEndpoints(), rules, { endpointKey: endpointOnly }).fields
     .filter(f => (!needle || f.key.toLowerCase().includes(needle)) && !(view.undecided && f.decision)
       && (!search || f.key.toLowerCase().includes(search) || f.examples.some(example => example.toLowerCase().includes(search))));
   view.fields = fields;
@@ -1562,6 +1556,7 @@ $detail.addEventListener("click", (e) => {
 
 $detail.addEventListener("click", (e) => {
   if (e.target.closest("[data-clear-search]")) clearSearch();
+  else if (e.target.closest("[data-review-home]")) showGlobalOverview();
 });
 
 $detail.addEventListener("keydown", (e) => {
@@ -1644,6 +1639,7 @@ function renderDetail(key) {
 
   // Header with Edit & Resend
   html += `<div class="detail-header">
+    <button class="btn btn-sm" data-review-home title="Return to the review across all endpoints">‹ All endpoints</button>
     <span class="method-badge ${ep.method}" style="font-size:13px">${ep.method.toUpperCase()}</span>
     <span class="detail-path">${escHtml(ep.path)}</span>
     <button class="btn btn-send btn-sm" id="btnEditResend" title="Edit and resend this request" style="margin-left:auto">✎ Edit &amp; Resend</button>
@@ -2593,6 +2589,7 @@ $("btnClear").addEventListener("click", () => {
   state.activeFlagFilter.clear();
   $selectBar.classList.remove("visible");
   $("btnSelectExport").textContent = "☐ Select endpoints";
+  updateSelectBar();
   closeSensitivePicker();
   updateStats();
   renderEndpointList();
@@ -2719,43 +2716,32 @@ $exportMenuBtn.addEventListener("click", () => {
   setExportMenu(!$exportMenu.classList.contains("open"));
 });
 
-// Choosing an export closes the menu. Capture phase: a selection export
-// disables its own item, so checking after the item's handler ran is too late.
+// Close on a format choice, not when adjusting masked-file options.
 $exportMenu.addEventListener("click", (e) => {
   if (e.target.closest("button.menu-item:not(:disabled)")) setExportMenu(false);
 }, true);
 
-/** Run an export of all visible endpoints. */
-function exportVisible(exportFn) {
-  const endpoints = visibleEndpoints();
-  if (endpoints.size === 0) {
-    showToast(state.endpoints.size === 0 ? "No endpoints to export" : "No visible endpoints to export: everything is hidden");
-    return;
-  }
-  exportFn(endpoints, `jnator-${today()}`);
-}
-
-/** Run an export of the selected endpoints; leaves selection mode once a file is written. */
-function exportSelection(exportFn) {
-  if (state.selectedForExport.size === 0) {
-    showToast("No endpoints selected");
+// An empty selection never falls back to exporting all traffic.
+function exportTraffic(exportFn) {
+  const selected = state.selectMode;
+  const endpoints = selected ? getSelectedEndpoints() : visibleEndpoints();
+  if (!endpoints.size) {
+    showToast(selected ? "No endpoints selected" : "No non-hidden endpoints to export");
     return;
   }
   try {
-    if (exportFn(getSelectedEndpoints(), `jnator-selected-${today()}`)) toggleSelectMode(false);
+    const saved = exportFn(endpoints, `jnator-${selected ? "selected-" : ""}${today()}`);
+    if (saved && selected) toggleSelectMode(false);
   } catch (err) {
-    console.error("[Jnator] Export of the selection failed:", err);
+    console.error("[Jnator] Export failed:", err);
     showToast("Export failed — check console");
   }
 }
 
-$("btnExport").addEventListener("click", () => exportVisible(exportApiDescription));
-$("btnExportMasked").addEventListener("click", () => exportVisible(exportMaskedExamples));
-$("btnExportOriginals").addEventListener("click", () => exportVisible(exportOriginals));
+$("btnExport").addEventListener("click", () => exportTraffic(exportApiDescription));
+$("btnExportMasked").addEventListener("click", () => exportTraffic(exportMaskedExamples));
+$("btnExportOriginals").addEventListener("click", () => exportTraffic(exportOriginals));
 $("btnExportMarks").addEventListener("click", exportSensitiveRules);
-$("btnExportSelApi").addEventListener("click", () => exportSelection(exportApiDescription));
-$("btnExportSelMasked").addEventListener("click", () => exportSelection(exportMaskedExamples));
-$("btnExportSelOriginals").addEventListener("click", () => exportSelection(exportOriginals));
 
 document.addEventListener("click", (e) => {
   if (!e.target.closest("#exportMenuWrap")) setExportMenu(false);
@@ -2786,12 +2772,12 @@ function toggleSelectMode(on) {
 function updateSelectBar() {
   const count = state.selectedForExport.size;
   $("selectCount").textContent = `${count} selected`;
-  for (const id of ["btnExportSelApi", "btnExportSelMasked", "btnExportSelOriginals"]) {
-    $(id).disabled = count === 0;
+  for (const id of ["btnExport", "btnExportMasked", "btnExportOriginals"]) {
+    $(id).disabled = state.selectMode && count === 0;
   }
-  $("selectionMenuHint").textContent = count === 0
-    ? "Use ☐ Select endpoints to pick endpoints"
-    : `${count} endpoint${count === 1 ? "" : "s"} selected`;
+  $("selectionMenuHint").textContent = state.selectMode
+    ? `Export: ${count} selected endpoint${count === 1 ? "" : "s"}`
+    : "Export: all non-hidden endpoints";
 }
 
 $("btnSelectExport").addEventListener("click", () => {
