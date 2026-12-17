@@ -16,7 +16,7 @@ import { buildMaskedExamples, buildOriginals, createAnonymizer, parseRequestBody
 import { urlParams, typedParamValue } from "./lib/form-params.js";
 import { findValueMatches, forEachValue, MIN_VALUE_QUERY } from "./lib/value-search.js";
 import {
-  BODY_KINDS, CATEGORIES, CATEGORY_BY_ID, childPath, itemPath, emptyRules, mergeRules, ruleFor,
+  BODY_KINDS, categoriesFor, categoryById, addCategory, childPath, itemPath, emptyRules, mergeRules, ruleFor,
   fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker, annotateSchema
 } from "./lib/sensitive-categories.js";
 
@@ -495,11 +495,11 @@ function openMarkDialog() {
       <td><span class="method-badge ${m.method}">${m.method.toUpperCase()}</span> ${escText(m.endpointPath)}</td>
       <td>${m.where}: ${escText(m.path || "(root)")}</td>
       <td class="mark-sample">${rule && rule.id !== "keep" ? concealedTextHtml(m.sample) : highlight(m.sample)}${m.count > 1 ? ` <span class="mark-count">×${m.count}</span>` : ""}</td>
-      <td>${rule ? escText(CATEGORY_BY_ID.get(rule.id).label) : ""}</td>
+      <td>${rule ? escText(categoryById(state.sensitiveRules, rule.id).label) : ""}</td>
     </tr>`;
   });
 
-  const options = CATEGORIES.map(c =>
+  const options = categoriesFor(state.sensitiveRules).map(c =>
     `<option value="${c.id}"${c.id === suggested ? " selected" : ""}>${escText(c.label)}</option>`).join("");
 
   $markOverlay.innerHTML = `<div class="mark-dialog" role="dialog" aria-label="Mark values">
@@ -510,9 +510,11 @@ function openMarkDialog() {
           <option value="" disabled${suggested ? "" : " selected"}>Choose…</option>${options}
         </select>
       </label>
+      <button class="btn btn-sm" data-mark-action="add-category">Add category…</button>
       <label class="mark-scope"><input type="checkbox" id="markKeyScope">
         Every field with the same name, on all endpoints</label>
     </div>
+    ${categoryFormHtml("bulk")}
     <div class="mark-dialog-list">
       <table class="insp-header-table">
         <tr><th><input type="checkbox" id="markAll" checked title="Select all"></th><th>Endpoint</th><th>Field</th><th>Value</th><th>Marked as</th></tr>
@@ -557,7 +559,7 @@ function applyMarkDialog() {
   }
   closeMarkDialog();
   sensitiveRulesChanged();
-  showToast(`Marked ${selected.length} field${selected.length === 1 ? "" : "s"} as ${CATEGORY_BY_ID.get(category).label}`);
+  showToast(`Marked ${selected.length} field${selected.length === 1 ? "" : "s"} as ${categoryById(state.sensitiveRules, category).label}`);
 }
 
 $markOverlay.addEventListener("click", (e) => {
@@ -569,6 +571,26 @@ $markOverlay.addEventListener("click", (e) => {
   const action = e.target.closest("[data-mark-action]")?.dataset.markAction;
   if (action === "cancel") closeMarkDialog();
   if (action === "apply") applyMarkDialog();
+  if (action === "add-category") {
+    const form = $markOverlay.querySelector("[data-category-form]");
+    form.hidden = false;
+    form.elements.categoryName.focus();
+  }
+});
+
+$markOverlay.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-category-form]");
+  if (!form) return;
+  e.preventDefault();
+  const category = categoryFromForm(form);
+  if (!category) return;
+  const select = $("markCategory");
+  if (![...select.options].some(option => option.value === category.id)) {
+    select.add(new Option(category.label, category.id));
+  }
+  select.value = category.id;
+  form.hidden = true;
+  form.reset();
 });
 
 document.addEventListener("keydown", (e) => {
@@ -2222,7 +2244,7 @@ function jsonTreeHtml(value, path, key, indent, fieldRules) {
     const rule = ruleFor(state.sensitiveRules, fieldRules, path, key);
     const type = value === null ? "null" : typeof value;
     const mark = rule
-      ? ` data-cat="${escText(rule.id)}" data-scope="${rule.scope}"`
+      ? ` data-cat="${escText(rule.id)}" data-category-label="${escText(categoryById(state.sensitiveRules, rule.id).label)}" data-scope="${rule.scope}"`
       : "";
     const concealed = rule && rule.id !== "keep";
     const text = JSON.stringify(value);
@@ -2254,7 +2276,7 @@ function jsonTreeHtml(value, path, key, indent, fieldRules) {
 /** Marks of this endpoint (request and response) and all key marks, with export/import. */
 function renderSensitiveRulesList(endpointKey) {
   const rules = state.sensitiveRules;
-  const label = (id) => escText(CATEGORY_BY_ID.get(id).label);
+  const label = (id) => escText(categoryById(rules, id).label);
   let rows = "";
 
   for (const where of BODY_KINDS) {
@@ -2299,13 +2321,15 @@ $sensImportFile.addEventListener("change", async () => {
     showToast("Not a JSON file");
     return;
   }
+  const before = state.sensitiveRules.categories.length;
   const count = mergeRules(state.sensitiveRules, data);
-  if (count === 0) {
-    showToast("No marks found in this file");
+  const added = state.sensitiveRules.categories.length - before;
+  if (count === 0 && added === 0) {
+    showToast("No new marks or categories found in this file");
     return;
   }
   sensitiveRulesChanged();
-  showToast(`Imported ${count} mark${count === 1 ? "" : "s"}`);
+  showToast(`Imported ${count} mark${count === 1 ? "" : "s"}${added ? ` and ${added} categor${added === 1 ? "y" : "ies"}` : ""}`);
 });
 
 /** Refresh the detail panel after changing marks. */
@@ -2334,6 +2358,27 @@ function fillTree(el, value, where, endpointKey, params = false) {
 function sensitiveRulesChanged() {
   closeSensitivePicker();
   rerenderMarkedTab();
+}
+
+function categoryFormHtml(mode) {
+  return `<form class="custom-category-form" data-category-form="${mode}" hidden>
+    <label>Category name
+      <input type="text" name="categoryName" maxlength="80" required placeholder="e.g. Financial data">
+    </label>
+    <button class="btn btn-sm" type="submit">${mode === "picker" ? "Add &amp; mark" : "Add category"}</button>
+    <span class="category-error" role="status"></span>
+  </form>`;
+}
+
+function categoryFromForm(form) {
+  try {
+    const category = addCategory(state.sensitiveRules, form.elements.categoryName.value);
+    form.querySelector(".category-error").textContent = "";
+    return category;
+  } catch (error) {
+    form.querySelector(".category-error").textContent = error.message;
+    return null;
+  }
 }
 
 const $sensPicker = $("sensitivePicker");
@@ -2365,12 +2410,12 @@ function openSensitivePicker(span) {
       ${rule?.scope === "key" ? "checked" : ""} ${key ? "" : "disabled"}>
       Every "${escText(key || "—")}" field on all endpoints</label>
     <div class="sens-picker-list">`;
-  for (const c of CATEGORIES) {
+  for (const c of categoriesFor(state.sensitiveRules)) {
     const active = rule?.id === c.id ? " active" : "";
     const marker = c.id === "keep" ? "real value" : typeMarker(markerValue, c.id);
     html += `<button class="sens-cat${active}" data-cat="${c.id}">${escText(c.label)}<code>${escText(String(marker))}</code></button>`;
   }
-  html += `</div>`;
+  html += `</div><button class="sens-cat" data-add-category>Add category…</button>${categoryFormHtml("picker")}`;
   if (rule) html += `<button class="sens-cat sens-remove" data-remove>Remove mark</button>`;
 
   $sensPicker.innerHTML = html;
@@ -2392,20 +2437,43 @@ function closeSensitivePicker() {
   _sensTarget = null;
 }
 
+function applySensitiveCategory(id) {
+  const { path, key, where, endpointKey } = _sensTarget;
+  const rules = state.sensitiveRules;
+  if ($("sensScopeKey").checked && key) {
+    setKeyRule(rules, key, id);
+    deleteFieldRule(rules, where, endpointKey, path); // a field rule would hide the key rule here
+  } else {
+    setFieldRule(rules, where, endpointKey, path, id);
+  }
+  sensitiveRulesChanged();
+}
+
+$sensPicker.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-category-form]");
+  if (!form || !_sensTarget) return;
+  e.preventDefault();
+  const category = categoryFromForm(form);
+  if (category) applySensitiveCategory(category.id);
+});
+
 $sensPicker.addEventListener("click", (e) => {
   if (!_sensTarget) return;
   const { path, key, where, endpointKey } = _sensTarget;
   const rules = state.sensitiveRules;
 
+  if (e.target.closest("[data-add-category]")) {
+    const form = $sensPicker.querySelector("[data-category-form]");
+    form.hidden = false;
+    const rect = $sensPicker.getBoundingClientRect();
+    $sensPicker.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - rect.height - 8))}px`;
+    form.elements.categoryName.focus();
+    form.elements.categoryName.scrollIntoView({ block: "nearest" });
+    return;
+  }
   const catBtn = e.target.closest("[data-cat]");
   if (catBtn) {
-    if ($("sensScopeKey").checked && key) {
-      setKeyRule(rules, key, catBtn.dataset.cat);
-      deleteFieldRule(rules, where, endpointKey, path); // a field rule would hide the key rule here
-    } else {
-      setFieldRule(rules, where, endpointKey, path, catBtn.dataset.cat);
-    }
-    sensitiveRulesChanged();
+    applySensitiveCategory(catBtn.dataset.cat);
     return;
   }
 

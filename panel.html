@@ -486,7 +486,8 @@
     .json-tree .jv-null { color: var(--text-muted); }
     .json-tree .jv[data-cat] { background: rgba(255, 217, 61, 0.12); text-decoration: underline wavy var(--warning); }
     .json-tree .jv[data-cat]::after {
-      content: attr(data-cat); margin-left: 6px; padding: 0 4px; border-radius: 3px; text-transform: uppercase;
+      content: attr(data-category-label); margin-left: 6px; padding: 0 4px; border-radius: 3px; text-transform: uppercase;
+      max-width: 180px; overflow: hidden; text-overflow: ellipsis;
       font-size: 9px; font-weight: 700; letter-spacing: 0.4px; vertical-align: 1px;
       color: #000; background: var(--warning); text-decoration: none; display: inline-block;
     }
@@ -508,6 +509,7 @@
       display: none; position: fixed; z-index: 999; width: 280px;
       background: var(--bg-card); border: 1px solid var(--accent); border-radius: var(--radius);
       padding: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.7); font-size: 11px;
+      max-height: calc(100vh - 16px); overflow-y: auto;
     }
     .sens-picker.open { display: block; }
     .sens-picker-title { font-family: var(--mono); color: var(--accent); word-break: break-all; margin-bottom: 4px; }
@@ -524,6 +526,10 @@
     .sens-cat:hover { background: var(--bg-hover); }
     .sens-cat.active { border-color: var(--warning); }
     .sens-remove { margin-top: 6px; justify-content: center; color: var(--danger); border-color: var(--border); }
+    .custom-category-form:not([hidden]) { display: grid; gap: 6px; margin: 8px 0; }
+    .custom-category-form label { display: grid; gap: 4px; color: var(--text-secondary); }
+    .custom-category-form input { width: 100%; padding: 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-primary); color: var(--text-primary); font: inherit; }
+    .category-error { color: var(--danger); }
 
     /* Selection mode */
     .endpoint-checkbox {
@@ -616,7 +622,7 @@
 
   <!-- Filter bar -->
   <div class="filter-bar">
-    <input class="filter-input" id="filterInput" placeholder="Search by URL, path, domain or value... (e.g. users, example.com, jan@school.nl)" type="text">
+    <input class="filter-input" id="filterInput" placeholder="Search by URL, path, domain or value... (e.g. users, example.com, user@example.com)" type="text">
     <div class="method-filters" id="methodFilters">
       <button class="method-chip active" data-method="get">GET</button>
       <button class="method-chip active" data-method="post">POST</button>

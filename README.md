@@ -66,7 +66,7 @@ All exports of the visible endpoints are in the **↓ Export** menu at the top r
         "email": "<str:17>",
         "avatar": null,
         "active": "<bool>",
-        "roles": [{ "type": "<int>", "school": { "id": "<int>", "name": "<str:12>" } }]
+        "roles": [{ "type": "<int>", "organization": { "id": "<int>", "name": "<str:12>" } }]
       }
     }
   ]
@@ -127,13 +127,17 @@ Click a value in the endpoint details (request body, query parameters or respons
 | Date of birth | `<str:10:birthdate>` |
 | Date / time | `<str:25:date>` |
 | Identifier | `<int:id>` |
-| School / group / class | `<str:12:organization>` |
+| Organization | `<str:12:organization>` |
 | Free text (title, message) | `<str:240:text>` |
 | URL / file link | `<str:48:url>` |
 | Secret / token | `<secret>` |
 | Not sensitive (keep value) | the real value |
 
-A mark applies to that field path in that endpoint's response, request body or query (`values[].author.displayName`, `ReturnUrl.query.client_id`), or, with **Every "…" field on all endpoints**, to every field with that exact, case-sensitive name in requests, responses and query strings. For example, `person.Name` and `school.Name` both match `Name`, but `name` and `displayName` do not. A specific field mark takes precedence over a global name rule. Form-encoded request bodies and query strings are shown and marked as params. Use **Not sensitive** for codes a test needs, such as a `type` or `status`. The picker shows the marker for each category and the marker without a mark. The OpenAPI export adds `x-sensitive: "<category>"` to marked fields.
+A mark applies to that field path in that endpoint's response, request body or query (`values[].author.displayName`, `ReturnUrl.query.client_id`), or, with **Every "…" field on all endpoints**, to every field with that exact, case-sensitive name in requests, responses and query strings. For example, `person.Name` and `organization.Name` both match `Name`, but `name` and `displayName` do not. A specific field mark takes precedence over a global name rule. Form-encoded request bodies and query strings are shown and marked as params. Use **Not sensitive** for codes a test needs, such as a `type` or `status`. The picker shows the marker for each category and the marker without a mark. The OpenAPI export adds `x-sensitive: "<category>"` to marked fields.
+
+**Custom categories.** Choose **Add category…** in the value picker, enter a name (1–80 characters), then **Add & mark**. In the search-results dialog, **Add category…** adds your name to the dropdown without changing your selected rows; choose **Mark selected** to apply it. Names are generic and not tied to any application. **Organization** covers organizations of any kind.
+
+Custom categories work like built-ins: they conceal values, appear in markers (for example `<str:9:custom-financial-data>`), and annotate schemas with `x-sensitive`. The label appears on the field badge. A name already present in the list is reused. Categories exist only in the current session, not browser storage. **Export marks** includes their definitions; **Import marks** restores definitions and assignments, including category-only files. Older marks files still work. If an imported custom id already means something else, its incoming assignments are remapped to a separate category rather than changing existing marks.
 
 **Hidden in the panel.** A marked sensitive value is immediately concealed as `••••••••`, with an eye button to show or hide that occurrence. **Not sensitive (keep value)** stays visible. Changing tabs or rebuilding the view hides revealed values again. This applies to JSON/form bodies, query values, request-log bodies and marked search results. A URL containing a marked query value is concealed as a whole; the Payload tab still lets you reveal each query value individually. Header credentials in the request log have the same reveal controls as the Headers tab.
 
@@ -235,7 +239,7 @@ Important: because the UI is an inspection surface, sensitive values may still b
 - Detected security scheme metadata
 - Masked examples: bodies with type markers, as described in [Exports For Models And Tests](#exports-for-models-and-tests)
 
-Headers are never exported. The OpenAPI export holds no observed values except the kept codes. What does come from real traffic: hostnames, static path segments (a slug like `/schools/de-regenboog` stays), field names and the kept codes.
+Headers are never exported. The OpenAPI export holds no observed values except the kept codes. What does come from real traffic: hostnames, static path segments (a slug like `/organizations/example-corp` stays), field names and the kept codes.
 
 ### Replay Model
 

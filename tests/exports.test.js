@@ -15,7 +15,7 @@ import { buildMaskedExamples, buildOriginals } from "../lib/masked-examples.js";
 import { shouldCapture } from "../lib/security-filters.js";
 import { findValueMatches } from "../lib/value-search.js";
 import {
-  emptyRules, mergeRules, setFieldRule, setKeyRule, typeMarker
+  emptyRules, mergeRules, setFieldRule, setKeyRule, typeMarker, addCategory, categoriesFor, categoryById
 } from "../lib/sensitive-categories.js";
 
 const API = "https://api.example.test";
@@ -65,20 +65,20 @@ function capture(requests) {
   return endpoints;
 }
 
-const SECRET_VALUES = ["Jan Jansen", "jan@school.example", "De Regenboog", "Schoolreis", "4242424", "987654", "geheim", "0.73", "2026-11-05"];
+const SECRET_VALUES = ["Jan Jansen", "jan@sample.example", "Example Corp", "Projectday", "4242424", "987654", "geheim", "0.73", "2026-11-05"];
 
 const user = {
-  id: 4242424, displayName: "Jan Jansen", email: "jan@school.example", password: "geheim",
+  id: 4242424, displayName: "Jan Jansen", email: "jan@sample.example", password: "geheim",
   ratio: 0.73, active: true, avatar: null, nickname: "",
-  roles: [{ type: 3, school: { id: 987654, name: "De Regenboog" } }],
+  roles: [{ type: 3, organization: { id: 987654, name: "Example Corp" } }],
   attendance: { "2026-11-05": "present" }
 };
 
 function sampleEndpoints() {
   return capture([
     { url: `${API}/api/users/4242424?q=Jan%20Jansen`, response: user },
-    { url: `${API}/api/schools/987654/posts`, response: { totalCount: 1, values: [{ id: 1, title: "Schoolreis", body: null }] } },
-    { method: "post", url: `${API}/api/posts`, request: { title: "Schoolreis", schoolId: 987654 }, status: 201, response: { id: 5 } },
+    { url: `${API}/api/organizations/987654/posts`, response: { totalCount: 1, values: [{ id: 1, title: "Projectday", body: null }] } },
+    { method: "post", url: `${API}/api/posts`, request: { title: "Projectday", organizationId: 987654 }, status: 201, response: { id: 5 } },
     { method: "post", url: `${API}/oauth/token`, request: "username=jan&password=geheim", contentType: "application/x-www-form-urlencoded", response: { access_token: "eyJ.a.b", expires_in: 3600 } }
   ]);
 }
@@ -113,7 +113,7 @@ test("masked examples replace values by type markers and keep null and empty str
   assert.deepEqual(asJson(userExample.responseBody), {
     id: "<int>", displayName: "<str:10>", email: "<str:18>", password: "<secret>",
     ratio: "<float>", active: "<bool>", avatar: null, nickname: "",
-    roles: [{ type: "<int>", school: { id: "<int>", name: "<str:12>" } }],
+    roles: [{ type: "<int>", organization: { id: "<int>", name: "<str:12>" } }],
     attendance: { "<str:10>": "<str:7>" }
   });
 
@@ -137,7 +137,7 @@ test("marks append the category, keep real values, and apply to request and resp
   assert.deepEqual(asJson(userExample.query), { q: "<str:10:name>" });
 
   const post = doc.examples.find(f => f.path === "/api/posts");
-  assert.deepEqual(asJson(post.requestBody), { title: "<str:10:text>", schoolId: "<int>" });
+  assert.deepEqual(asJson(post.requestBody), { title: "<str:10:text>", organizationId: "<int>" });
 
   const spec = generateSpec({ endpoints, servers: { [API]: 4 }, securitySchemes: {}, rules });
   const userSchema = spec.paths["/api/users/{userId}"].get.responses["200"].content["application/json"].schema;
@@ -162,7 +162,7 @@ test("originals match the masked examples one to one and hold the real requests 
   assert.deepEqual(asJson(token.requestForm), { username: "jan", password: "geheim" }, "nothing redacted");
   assert.deepEqual(token.requestHeaders, [{ name: "Content-Type", value: "application/x-www-form-urlencoded" }]);
   assert.equal(token.responseBody.access_token, "eyJ.a.b");
-  assert.deepEqual(originals.find(o => o.path === "/api/posts").requestBody, { title: "Schoolreis", schoolId: 987654 });
+  assert.deepEqual(originals.find(o => o.path === "/api/posts").requestBody, { title: "Projectday", organizationId: 987654 });
 });
 
 test("imported marks drop unknown categories and treat any field name as data", () => {
@@ -178,10 +178,69 @@ test("imported marks drop unknown categories and treat any field name as data", 
     "response": { "get /a": { "name": "name" } },
     "request": { "post /a": { "__proto__": "secret" } },
     "query": {},
-    "keys": { "constructor": "keep" }
+    "keys": { "constructor": "keep" },
+    "categories": []
   }`));
   assert.equal(mergeRules(rules, { keys: { title: "text" } }), 1);
   assert.equal(mergeRules(rules, "not rules"), 0);
+});
+
+test("custom categories round-trip with marks and work in masked and OpenAPI exports", () => {
+  const rules = emptyRules();
+  const category = addCategory(rules, " Financial data ");
+  assert.equal(addCategory(rules, "financial DATA").id, category.id);
+  setFieldRule(rules, "response", "post /records", "value", category.id);
+  setFieldRule(rules, "request", "post /records", "value", category.id);
+  setKeyRule(rules, "account", category.id);
+
+  const imported = emptyRules();
+  assert.equal(mergeRules(imported, asJson(rules)), 3);
+  assert.equal(categoryById(imported, category.id).label, "Financial data");
+  assert.equal(setKeyRule(emptyRules(), "account", category.id), false, "definitions stay session-local");
+  const endpoints = capture([{ method: "post", url: `${API}/records?account=123`, request: { value: "private" }, response: { value: "private" } }]);
+  const example = buildMaskedExamples(endpoints, { rules: imported }).examples[0];
+  assert.equal(example.responseBody.value, `<str:7:${category.id}>`);
+  assert.equal(example.requestBody.value, `<str:7:${category.id}>`);
+  assert.equal(example.query.account, `<int:${category.id}>`);
+  const spec = generateSpec({ endpoints, servers: { [API]: 1 }, securitySchemes: {}, rules: imported });
+  assert.equal(spec.paths["/records"].post.responses["200"].content["application/json"].schema.properties.value["x-sensitive"], category.id);
+});
+
+test("imported custom category id conflicts do not change existing marks", () => {
+  const rules = emptyRules();
+  const existing = addCategory(rules, "Medical");
+  setKeyRule(rules, "old", existing.id);
+  const imported = {
+    categories: [{ id: existing.id, label: "Financial" }],
+    keys: { incoming: existing.id }
+  };
+  assert.equal(mergeRules(rules, imported), 1);
+  assert.equal(categoryById(rules, rules.keys.old).label, "Medical");
+  assert.equal(categoryById(rules, rules.keys.incoming).label, "Financial");
+  assert.notEqual(rules.keys.old, rules.keys.incoming);
+});
+
+test("category definitions validate names, keep built-ins intact and support category-only imports", () => {
+  const rules = emptyRules();
+  assert.throws(() => addCategory(rules, "   "), /1–80/);
+  assert.throws(() => addCategory(rules, "a".repeat(81)), /1–80/);
+  assert.equal(addCategory(rules, "organization").id, "organization");
+  const unicode = addCategory(rules, "Patiëntnummer");
+  assert.equal(typeMarker("private", unicode.id), `<str:7:${unicode.id}>`);
+  assert.equal(mergeRules(rules, {
+    categories: [
+      { id: "name", label: "Override" },
+      { id: "custom-<unsafe>", label: "Unsafe" },
+      { id: "custom-record", label: "Record" }
+    ],
+    keys: { bad: "custom-<unsafe>", record: "custom-record" }
+  }), 1);
+  assert.equal(categoryById(rules, "name").label, "Person name");
+  assert.equal(categoryById(rules, "custom-record").label, "Record");
+  assert.equal(rules.keys.bad, undefined);
+  const only = emptyRules();
+  assert.equal(mergeRules(only, { categories: [{ id: "custom-only", label: "Only category" }] }), 0);
+  assert.ok(categoriesFor(only).some(category => category.label === "Only category"));
 });
 
 test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes stay out", () => {
@@ -244,12 +303,12 @@ test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes
 
 test("value search finds a value in responses, forms and queries, and its matches mark every one", () => {
   const endpoints = capture([
-    { url: `${API}/api/users/1`, response: { email: "jan@school.example", contacts: [{ email: "other@x.example" }, { email: "JAN@school.example" }] } },
-    { url: `${API}/api/users/2`, response: { "jan@school.example": { role: "parent" } } },
-    { method: "post", url: `${API}/login?hint=jan%40school.example`, request: "user=jan@school.example&pw=x", contentType: "application/x-www-form-urlencoded", response: {} }
+    { url: `${API}/api/users/1`, response: { email: "jan@sample.example", contacts: [{ email: "other@x.example" }, { email: "JAN@sample.example" }] } },
+    { url: `${API}/api/users/2`, response: { "jan@sample.example": { role: "parent" } } },
+    { method: "post", url: `${API}/login?hint=jan%40sample.example`, request: "user=jan@sample.example&pw=x", contentType: "application/x-www-form-urlencoded", response: {} }
   ]);
 
-  const matches = findValueMatches(endpoints, "JAN@school");
+  const matches = findValueMatches(endpoints, "JAN@sample");
   const found = matches.map(m => `${m.endpointKey} ${m.where} ${m.path} ${m.key} ×${m.count}`).sort();
   assert.deepEqual(found, [
     "get /api/users/{userId} response contacts[].email email ×1",
@@ -263,7 +322,7 @@ test("value search finds a value in responses, forms and queries, and its matche
   for (const m of matches) setFieldRule(rules, m.where, m.endpointKey, m.path, "email");
   const doc = buildMaskedExamples(endpoints, { rules });
   const text = JSON.stringify(doc);
-  assert.ok(!text.includes("school.example"));
+  assert.ok(!text.includes("sample.example"));
   const login = doc.examples.find(f => f.path === "/login");
   assert.equal(login.query.hint, "<str:18:email>");
   assert.equal(login.requestForm.user, "<str:18:email>");
