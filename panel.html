@@ -261,6 +261,15 @@
       color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px;
     }
     .values-controls input[type="search"] { min-width: 160px; }
+    .values-controls[hidden], .values-folded > tr:not(.values-group, .values-spacer) { display: none; }
+    .values-summary, .values-group-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+    .values-summary { margin: 0 0 10px; color: var(--text-secondary); font-size: 11px; }
+    .values-summary strong { color: var(--text-primary); font-size: 14px; }
+    #valuesBulk { padding: 6px 8px; background: var(--accent-glow); border-radius: var(--radius); }
+    .values-fold { color: var(--text-primary); background: transparent; padding: 2px; border: 0; cursor: pointer; font: inherit; overflow-wrap: anywhere; }
+    .values-fold::before { content: "▾ "; color: var(--text-muted); }
+    .values-fold[aria-expanded="false"]::before { content: "▸ "; }
+    .values-fold:hover { color: var(--accent); }
     .values-group td { background: var(--bg-primary); font-weight: 600; }
     .values-group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .values-group-mark { font-weight: 400; }

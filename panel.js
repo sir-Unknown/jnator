@@ -942,6 +942,7 @@ function renderOverview(ep, endpointKey) {
 /** Review state of the Values tab, kept for the session. The values are shown: the tab exists to pick the sensitive ones. */
 const valuesView = {
   group: "field", sort: "az", filter: "", unmarked: false, splitUrls: false, category: "",
+  optionsOpen: false, folded: new Set(),
   shown: true, selected: new Set(), endpointKey: null, visible: [], groups: [], matching: [], page: 0, pageCount: 1,
   revealed: new Set() // texts shown by a click on their bullets while hidden or marked; reset with the tab
 };
@@ -952,20 +953,24 @@ function renderValuesTab() {
   const select = (name, current, options) =>
     `<select data-values="${name}">${options.map(([value, label]) =>
       `<option value="${value}"${value === current ? " selected" : ""}>${label}</option>`).join("")}</select>`;
-  $("valuesTab").innerHTML = `<div class="values-controls">
+  $("valuesTab").innerHTML = `<div id="valuesNote"></div>
+    <div class="values-controls">
+      ${state.selectedKey ? `<input type="search" data-values="filter" placeholder="Filter values…" value="${escText(view.filter)}" aria-label="Filter values">` : ""}
+      <label><input type="checkbox" data-values="unmarked"${view.unmarked ? " checked" : ""}> Only unmarked</label>
+      <button class="btn btn-sm" data-values-toggle></button>
+      <button class="btn btn-sm" data-values-options aria-controls="valuesOptions" aria-expanded="${view.optionsOpen}">List options</button>
+    </div>
+    <div class="values-controls" id="valuesOptions"${view.optionsOpen ? "" : " hidden"}>
       <label>Group by ${select("group", view.group, [["field", "Field name"], ["type", "Type of value"], ["none", "None"]])}</label>
       <label>Order ${select("sort", view.sort, [["az", "A–Z"], ["sensitive", "Likely sensitive first"]])}</label>
       <label><input type="checkbox" data-values="splitUrls"${view.splitUrls ? " checked" : ""}> Split URLs into parts</label>
-      <label><input type="checkbox" data-values="unmarked"${view.unmarked ? " checked" : ""}> Only unmarked</label>
-      ${state.selectedKey ? `<input type="search" data-values="filter" placeholder="Filter values…" value="${escText(view.filter)}" aria-label="Filter values">` : ""}
-      <button class="btn btn-sm" data-values-toggle></button>
     </div>
-    <div class="values-controls">
-      <span>Kind of data ${catSelectHtml("bulk", view.category, "Choose…", 'id="valuesCategory"')}</span>
+    <div class="values-controls" id="valuesBulk" hidden>
+      <strong id="valuesSelected" role="status"></strong>
+      ${catSelectHtml("bulk", view.category, "Choose category…", 'id="valuesCategory"')}
       <button class="btn btn-primary btn-sm" data-values-apply>Mark selected everywhere</button>
-      <span class="overview-source" id="valuesSelected" role="status"></span>
+      <button class="btn btn-sm" data-values-clear>Clear selection</button>
     </div>
-    <div id="valuesNote"></div>
     <div id="valuesPager"></div>
     <div id="valuesList" class="values-scroll"></div>`;
   renderValuesList();
@@ -984,9 +989,18 @@ function renderValuesList() {
   const searched = (v) => !search || v.text.toLowerCase().includes(search) || v.name.toLowerCase().includes(search)
     || v.fields.some(field => field.toLowerCase().includes(search));
   // Ranked before the limit: values that look personal must not be cut off by it
-  const matching = rankValues(values.filter(v => (!needle || v.text.toLowerCase().includes(needle)) && searched(v)
-    && !(view.unmarked && (v.exact || v.ruled === v.count))), view.sort);
   const done = v => v.exact || v.ruled === v.count; // marked everywhere it occurs: stays hidden
+  let todo = 0, markedCount = 0, occurrences = 0;
+  const matching = rankValues(values.filter(v => {
+    if ((needle && !v.text.toLowerCase().includes(needle)) || !searched(v)) return false;
+    occurrences += v.count;
+    if (done(v)) {
+      markedCount++;
+      return !view.unmarked;
+    }
+    todo++;
+    return true;
+  }), view.sort);
   // Every matching value is on some page. A page lists the groups it touches (a group that carries on from
   // the previous page says so); marking a value lets the next one move up. Kept, so that a group's number
   // in a handler is the one that was drawn.
@@ -1002,6 +1016,8 @@ function renderValuesList() {
   view.groups.forEach((group, g) => {
     // Alternating groups get a light background, and a blank line follows each group
     const band = g % 2 ? " values-band" : "";
+    const folded = view.folded.has(group.label);
+    rows += `<tbody${folded ? ' class="values-folded"' : ""}>`;
     if (group.label) {
       const all = group.all.every(v => view.selected.has(v.text)); // the whole group, also on other pages
       const current = group.key ? rules.keys[group.key] : undefined;
@@ -1010,9 +1026,11 @@ function renderValuesList() {
             `data-index="${g}" title="Mark every &quot;${escAttr(group.key)}&quot; field on all endpoints" aria-label="Kind of data for every ${escAttr(group.key)} field"`)}${current
             ? ` <button class="header-reveal" data-values-group-remove="${g}" title="Remove the mark for every ${escAttr(group.key)} field">✕</button>` : ""}</span>`
         : "";
-      rows += `<tr class="values-group${band}"><td colspan="6"><div class="values-group-head"><label><input type="checkbox" data-values-group="${g}"${all ? " checked" : ""}>
-        ${escText(group.label)} <span class="overview-source">${group.all.length}${group.continued ? ", continued" : ""}</span>
-        ${view.sort === "sensitive" && group.hint && !current ? `<span class="values-hint" title="A guess from the field name or the shape of its values">looks like ${escText(categoryById(rules, group.hint).label)}</span>` : ""}</label>${groupMark}</div></td></tr>`;
+      rows += `<tr class="values-group${band}"><td colspan="6"><div class="values-group-head"><div class="values-group-title">
+        <input type="checkbox" data-values-group="${g}"${all ? " checked" : ""} aria-label="Select all values in ${escAttr(group.label)}">
+        <button class="values-fold" data-values-fold="${g}" aria-expanded="${!folded}">${escText(group.label)}</button>
+        <span class="overview-source">${group.all.length}${group.continued ? ", continued" : ""}</span>
+        ${view.sort === "sensitive" && group.hint && !current ? `<span class="values-hint">looks like ${escText(categoryById(rules, group.hint).label)}</span>` : ""}</div>${groupMark}</div></td></tr>`;
     }
     for (const v of group.values) {
       const i = index.get(v);
@@ -1034,18 +1052,16 @@ function renderValuesList() {
         <td>${marked}</td></tr>`;
     }
     if (group.label) rows += `<tr class="values-spacer" aria-hidden="true"><td colspan="6"></td></tr>`;
+    rows += "</tbody>";
   });
 
-  const occurrences = matching.reduce((sum, v) => sum + v.count, 0);
-  const todo = matching.filter(v => !done(v)).length;
-  $("valuesNote").innerHTML = `<p class="overview-note">${matching.length} unique value${matching.length === 1 ? "" : "s"}
-      (${occurrences} occurrences) in ${endpointOnly ? "this endpoint" : "all endpoints"}: ${todo} still to review, ${matching.length - todo} marked.
-      ${automaticSecrets ? `${automaticSecrets} value${automaticSecrets === 1 ? "" : "s"} in secret fields ${automaticSecrets === 1 ? "is" : "are"} not listed.` : ""}
-      Marked values stay hidden; Hide values conceals the whole list.</p>`;
+  $("valuesNote").innerHTML = `<div class="values-summary"><strong>${todo} to review</strong>
+    <span>${markedCount} marked</span><span title="${occurrences} occurrence${occurrences === 1 ? "" : "s"}">${todo + markedCount} unique value${todo + markedCount === 1 ? "" : "s"}</span>
+    ${automaticSecrets ? `<span>${automaticSecrets} secret occurrences excluded from inventory</span>` : ""}</div>`;
   // Not part of the scrolling rows: it stays in view, so it is clear that there is more than what is shown
   $("valuesPager").innerHTML = view.pageCount > 1
     ? `<div class="values-pager" role="navigation" aria-label="Pages of values">
-        <span><strong>⚠ Page ${view.page + 1} of ${view.pageCount}</strong>: ${visible.length} of ${matching.length} values are listed here; the rest is on the other pages.</span>
+        <span><strong>Page ${view.page + 1} of ${view.pageCount}</strong> · ${visible.length} of ${matching.length} values on this page</span>
         <button class="btn btn-sm" data-values-page="-1"${view.page === 0 ? " disabled" : ""}>‹ Previous</button>
         <button class="btn btn-sm" data-values-page="1"${view.page === view.pageCount - 1 ? " disabled" : ""}>Next ›</button>
       </div>`
@@ -1053,11 +1069,11 @@ function renderValuesList() {
   // The rows scroll under the column titles; the list element stays, so the scroll position survives a re-render
   $("valuesList").innerHTML = visible.length
     ? `<table class="param-table values-table">
-      <tr><th></th><th>Value</th><th>Type</th><th>Count</th><th>Where</th><th>Marked</th></tr>
+      <thead><tr><th></th><th>Value</th><th>Type</th><th>Count</th><th>Where</th><th>Marked</th></tr></thead>
       ${rows}</table>`
-    : `<p class="overview-note">No values match.</p>`;
+    : `<p class="overview-note">${view.unmarked && markedCount ? "All matching values are marked. Turn off Only unmarked to see them." : "No values match."}</p>`;
   const toggle = $detail.querySelector("[data-values-toggle]");
-  toggle.textContent = view.shown ? "🙈 Hide values" : "👁 Show values";
+  toggle.textContent = view.shown ? "Hide values" : "Show values";
   toggle.setAttribute("aria-pressed", String(view.shown));
   updateValuesSelection();
 }
@@ -1068,8 +1084,10 @@ function selectedValues() {
 }
 
 function updateValuesSelection() {
-  const chosen = selectedValues().length;
-  $("valuesSelected").textContent = chosen ? `${chosen} selected` : "";
+  const chosen = valuesView.selected.size ? selectedValues().length : 0;
+  $("valuesBulk").hidden = chosen === 0;
+  $("valuesSelected").textContent = `${chosen} selected`;
+  $detail.querySelector("[data-values-apply]").disabled = !valuesView.category;
 }
 
 function setValuesSelected(values, selected) {
@@ -1111,7 +1129,22 @@ function keepScroll(action, listId = "valuesList") {
 
 $detail.addEventListener("click", (e) => {
   if (!e.target.closest("#valuesTab")) return;
-  if (e.target.closest("[data-values-toggle]")) {
+  const options = e.target.closest("[data-values-options]");
+  const fold = e.target.closest("[data-values-fold]");
+  if (options) {
+    valuesView.optionsOpen = !valuesView.optionsOpen;
+    options.setAttribute("aria-expanded", String(valuesView.optionsOpen));
+    $("valuesOptions").hidden = !valuesView.optionsOpen;
+  } else if (fold) {
+    const label = valuesView.groups[Number(fold.dataset.valuesFold)].label;
+    const folded = fold.closest("tbody").classList.toggle("values-folded");
+    if (folded) valuesView.folded.add(label);
+    else valuesView.folded.delete(label);
+    fold.setAttribute("aria-expanded", String(!folded));
+  } else if (e.target.closest("[data-values-clear]")) {
+    valuesView.selected.clear();
+    renderValuesList();
+  } else if (e.target.closest("[data-values-toggle]")) {
     valuesView.shown = !valuesView.shown;
     valuesView.revealed.clear(); // Hide values conceals everything again, clicked rows included
     renderValuesList();
@@ -1149,6 +1182,7 @@ $detail.addEventListener("change", (e) => {
     setValuesSelected([valuesView.visible[Number(target.dataset.valuesRow)]], target.checked);
   } else if (target.dataset.values) {
     const name = target.dataset.values;
+    if (name === "group") valuesView.folded.clear();
     valuesView[name] = target.type === "checkbox" ? target.checked : target.value;
     valuesView.page = 0;
     if (name !== "filter") renderValuesList();
@@ -2579,6 +2613,8 @@ function importOriginals(doc) {
 $("btnClear").addEventListener("click", () => {
   globalPicks.checked.clear();
   globalPicks.category.clear();
+  valuesView.folded.clear();
+  valuesView.selected.clear();
   state.endpoints.clear();
   state.servers.clear();
   state.securitySchemes = {};
@@ -3468,7 +3504,7 @@ function openSelectMenu(button) {
       keepScroll(sensitiveRulesChanged, "datesList");
       showToast(`Marked every “${field.key}” field on all endpoints as ${categoryById(state.sensitiveRules, id).label}`);
     },
-    bulk(id) { valuesView.category = id; setCatSelect(button, id); },
+    bulk(id) { valuesView.category = id; setCatSelect(button, id); updateValuesSelection(); },
     global(id) { globalPicks.category.set(button.dataset.name, id); setCatSelect(button, id); },
     mark(id) { setCatSelect(button, id); }
   };
