@@ -269,6 +269,56 @@ test("value search finds a value in responses, forms and queries, and its matche
   assert.equal(login.requestForm.user, "<str:18:email>");
 });
 
+test("compact arrays remove repeated structures and retain late and nested variants", () => {
+  const values = Array.from({ length: 1000 }, (_, id) => ({
+    id, items: [{ code: 1 }, { code: 2 }], label: "same"
+  }));
+  // Same structure, but different key order, values, text length and array count.
+  values.push({ label: "different length", items: [{ code: 3 }], id: 1001 });
+  values.push({ id: 1002, items: [], label: "same", optional: null });
+  const endpoints = capture([{ method: "post", url: `${API}/bulk`, request: { values }, response: { values } }]);
+  const ordinary = buildMaskedExamples(endpoints);
+  assert.equal(ordinary.arrayMode, "first-3-items");
+  assert.equal(ordinary.examples[0].responseBody.values.length, 3);
+
+  const compact = buildMaskedExamples(endpoints, { compactArrays: true });
+  assert.equal(compact.arrayMode, "unique-structures");
+  const expected = [
+    { id: "<int>", items: [{ code: "<int>" }], label: "<str:4>" },
+    { id: "<int>", items: [], label: "<str:4>", optional: null }
+  ];
+  assert.deepEqual(asJson(compact.examples[0].responseBody.values), expected);
+  assert.deepEqual(asJson(compact.examples[0].requestBody.values), expected);
+  assert.deepEqual(buildOriginals(endpoints).examples[0].responseBody, { values });
+  assert.deepEqual(buildOriginals(endpoints).examples[0].requestBody, { values });
+  assert.ok(!JSON.stringify(compact).includes('"same"'));
+});
+
+test("compact root arrays preserve empty arrays and JSON types, ignoring values and list order", () => {
+  const input = [null, null, "", "", 1, 2, 1.5, 2.5, true, false, "ab", "cd", "long", [], [], [1, 2], [1], [1, "x"], ["x", 1]];
+  const endpoints = capture([{ url: `${API}/list`, response: input }]);
+  const doc = buildMaskedExamples(endpoints, { compactArrays: true });
+  assert.deepEqual(asJson(doc.examples[0].responseBody), [
+    null, "", "<int>", "<float>", "<bool>", [], ["<int>"], ["<int>", "<str:1>"]
+  ]);
+  const empty = capture([{ url: `${API}/empty`, response: [] }]);
+  assert.deepEqual(buildMaskedExamples(empty, { compactArrays: true }).examples[0].responseBody, []);
+});
+
+test("compact arrays mask the representative with categories and keep rules and handle unsafe keys", () => {
+  const rules = emptyRules();
+  setKeyRule(rules, "status", "keep");
+  setKeyRule(rules, "email", "email");
+  const first = JSON.parse('{"__proto__":"aa","status":"OPEN","email":"a@b.test"}');
+  const second = JSON.parse('{"email":"c@d.test","status":"OPEN","__proto__":"bb"}');
+  const third = { ...first, status: "CLOSED" };
+  const endpoints = capture([{ url: `${API}/list`, response: [first, second, third] }]);
+  const result = buildMaskedExamples(endpoints, { rules, compactArrays: true }).examples[0].responseBody;
+  assert.deepEqual(asJson(result), [
+    JSON.parse('{"__proto__":"<str:2>","status":"OPEN","email":"<str:8:email>"}')
+  ]);
+});
+
 test("type markers count characters, not UTF-16 units", () => {
   assert.equal(typeMarker("😀ab"), "<str:3>");
   assert.equal(typeMarker(12, "id"), "<int:id>");

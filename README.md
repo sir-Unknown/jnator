@@ -27,7 +27,7 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - Endpoint grouping by server
 - Method and text filtering
 - Color flags for endpoint triage
-- One detail view in the right pane: select an endpoint to see its URL, headers, parameters, request body, responses, schemas, request log and sensitive field marks
+- One detail view in the right pane with **Details**, **Headers**, **Payload**, **Response** and **Schema** tabs; **Details** is the complete overview, including the request log
 - Response body search
 - Copy button for request/response bodies and schemas
 - Resizable, collapsible endpoint list: drag the divider (or focus it and use ←/→), click its button or double-click it to collapse
@@ -82,7 +82,13 @@ All exports of the visible endpoints are in the **↓ Export** menu at the top r
 | `null`, `""` | unchanged, like Home Assistant's redaction |
 | sensitive key (`password`, `token`, …) | `<secret>` |
 
-The original value is gone; for text only the length remains. Dynamic path segments in `url` get markers too. Object keys that are data (ids, dates, names) are replaced by markers. Arrays are cut to 3 items.
+The original value is gone; for text only the length remains. Dynamic path segments in `url` get markers too. Object keys that are data (ids, dates, names) are replaced by markers. By default, JSON arrays are cut to their first 3 items.
+
+For long, repetitive responses, enable **Compact repeated structures** in **↓ Export** before **Save Masked Responses** or **Save Masked Selection**. Every JSON array in request and response bodies is scanned, including nested arrays, and keeps the first example of each distinct structure: its keys and JSON types. Different or missing fields, `null`, integers versus decimals, and different nested structures remain separate variants, even after the first 3 items. Different values, text lengths, object key order and repeated list items do not create extra variants. A list of thousands of people with the same fields becomes one masked example, without changing its JSON shape.
+
+This is structural sampling, not value deduplication: even values marked **keep** (for example different status codes inside objects) are sampled rather than all retained. The export records `arrayMode: "unique-structures"` and warns that value variations, repetitions and counts are not preserved. With the option off, `arrayMode` is `"first-3-items"`.
+
+The option is session-only. It does not change the live response, OpenAPI, query/form parameters, or any original export. Originals always keep the full requests and responses, unredacted.
 
 Query strings (`query`) and form-encoded request bodies (`requestForm`) are structured params. A param that holds a URL with its own query string, like the `ReturnUrl` of an OAuth login page, is expanded:
 

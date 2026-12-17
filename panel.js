@@ -37,6 +37,7 @@ const state = {
   requestCount: 0,
   capturing: true,
   selectedKey: null,
+  detailTab: "details",
 
   activeFilters: new Set(["get", "post", "put", "patch", "delete", "options", "head"]),
   textFilter: "",
@@ -82,7 +83,7 @@ const FLAG_COLORS = [
   { id: "purple", hex: "#722ed1", label: "Purple" },
 ];
 
-/** Headers considered sensitive — masked by default in inspector with reveal toggle */
+/** Headers considered sensitive — masked by default with a reveal toggle */
 const SENSITIVE_HEADER_NAMES = new Set([
   "authorization", "cookie", "set-cookie", "x-api-key",
   "x-auth-token", "x-csrf-token", "x-xsrf-token", "proxy-authorization"
@@ -789,10 +790,16 @@ function renderDetail(key) {
     <span class="detail-path">${escHtml(ep.path)}</span>
     <button class="btn btn-send btn-sm" id="btnEditResend" title="Edit and resend this request" style="margin-left:auto">✎ Edit &amp; Resend</button>
   </div>
-  <div class="sens-hint">🏷 Click a value in the query parameters, request body or responses to mark it as sensitive and pick its kind.</div>`;
+  <div class="detail-tabs" role="tablist" aria-label="Endpoint details">
+    ${[["details", "Details"], ["headers", "Headers"], ["payload", "Payload"], ["response", "Response"], ["schema", "Schema"]].map(([tab, label]) =>
+      `<button class="detail-tab" role="tab" id="detailTab_${tab}" data-detail-tab="${tab}" aria-controls="detailSections">${label}</button>`).join("")}
+  </div>
+  <div class="sens-hint">🏷 Click a value in the query parameters, request body or responses to mark it as sensitive and pick its kind.</div>
+  <div id="detailSections" role="tabpanel">
+  <p id="detailTabEmpty" hidden>No captured data for this tab.</p>`;
 
   // Server
-  html += `<div class="detail-section">
+  html += `<div class="detail-section" data-detail-tabs="details headers">
     <div class="detail-section-title">Server</div>
     <code style="color:var(--info)">${escHtml(ep.baseUrl)}</code>
     <span style="color:var(--text-muted); margin-left:8px">(${ep.hitCount} requests observed)</span>
@@ -806,7 +813,7 @@ function renderDetail(key) {
 
   // Auth
   if (ep.authScheme) {
-    html += `<div class="detail-section">
+    html += `<div class="detail-section" data-detail-tabs="details headers schema">
       <div class="detail-section-title">Authentication</div>
       <div class="schema-block">${escHtml(JSON.stringify(ep.authScheme, null, 2))}</div>
     </div>`;
@@ -814,7 +821,7 @@ function renderDetail(key) {
 
   // Path parameters
   if (ep.pathParams.length > 0) {
-    html += `<div class="detail-section">
+    html += `<div class="detail-section" data-detail-tabs="details payload schema">
       <div class="detail-section-title">Path Parameters</div>
       <table class="param-table">
         <tr><th>Name</th><th>Type</th><th>Example</th></tr>
@@ -831,7 +838,7 @@ function renderDetail(key) {
 
   // Query parameters
   if (ep.queryParams.length > 0) {
-    html += `<div class="detail-section">
+    html += `<div class="detail-section" data-detail-tabs="details payload">
       <div class="detail-section-title">Query Parameters</div>
       <table class="param-table">
         <tr><th>Name</th><th>Type</th><th>Example</th></tr>
@@ -856,7 +863,7 @@ function renderDetail(key) {
   const hasRequestBody = ep.snapshots.some(s => s.body);
   const hasRequestSchema = ep.requestSchema && Object.keys(ep.requestSchema).length > 0;
   if (hasRequestBody || hasRequestSchema) {
-    html += `<div class="detail-section">
+    html += `<div class="detail-section" data-detail-tabs="details payload schema">
       <div class="detail-section-title">Request Body</div>
       <div class="resp-tabs" data-status="reqBody" style="display:flex;gap:0;margin-bottom:4px">
         <button class="resp-tab active" data-status="reqBody" data-view="body" style="padding:2px 10px;font-size:9px;border:1px solid var(--border);border-radius:3px 0 0 3px;background:var(--accent-glow);color:var(--accent);cursor:pointer;font-family:var(--mono)">Body</button>
@@ -884,7 +891,7 @@ function renderDetail(key) {
   // Responses — tabbed: Body (default) | Schema
   const statusCodes = Object.keys(ep.responses).sort();
   if (statusCodes.length > 0) {
-    html += `<div class="detail-section">
+    html += `<div class="detail-section" data-detail-tabs="details response schema">
       <div class="detail-section-title">Responses</div>`;
 
     for (const status of statusCodes) {
@@ -987,7 +994,7 @@ function renderDetail(key) {
     html += `</div></div>`;
   }
 
-  html += renderSensitiveRulesList(key);
+  html += renderSensitiveRulesList(key) + "</div>";
   $detail.innerHTML = html;
   bindUniversalSearch($detail, "headersSearch", () => $("headersContent"));
 
@@ -1243,6 +1250,21 @@ function renderDetail(key) {
     });
   }
 
+  $detail.querySelectorAll(".detail-tab").forEach(button => {
+    button.addEventListener("click", () => selectDetailTab(button.dataset.detailTab));
+    button.addEventListener("keydown", (e) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const buttons = [...$detail.querySelectorAll(".detail-tab")];
+      const index = buttons.indexOf(button);
+      const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1
+        : (index + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next].click();
+      buttons[next].focus();
+    });
+  });
+  selectDetailTab(state.detailTab);
+
   // Bind replay buttons on sample URLs (fallback section)
   $detail.querySelectorAll(".sample-url-replay:not(.log-replay-btn)").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -1258,6 +1280,32 @@ function renderDetail(key) {
       });
     });
   });
+}
+
+/** Switch the single detail view without duplicating body or schema renderers. */
+function selectDetailTab(tab) {
+  const changed = state.detailTab !== tab;
+  state.detailTab = tab;
+  $detail.dataset.activeTab = tab;
+  $detail.querySelectorAll(".detail-tab").forEach(button => {
+    const active = button.dataset.detailTab === tab;
+    button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
+  });
+  $("detailSections").setAttribute("aria-labelledby", `detailTab_${tab}`);
+  let visibleContent = false;
+  $detail.querySelectorAll("#detailSections > .detail-section").forEach(section => {
+    const tabs = (section.dataset.detailTabs || "details").split(" ");
+    section.hidden = !tabs.includes(tab);
+    if (!section.hidden && !section.hasAttribute("data-marks")) visibleContent = true;
+  });
+  $("detailTabEmpty").hidden = visibleContent;
+  const headers = $detail.querySelector("details[data-detail-tabs]");
+  if (tab === "headers" && headers) headers.open = true;
+
+  // Schema reuses the same panels and Copy/Search controls as Body | Schema.
+  $detail.querySelectorAll(`.resp-tab[data-view="${tab === "schema" ? "schema" : "body"}"]`).forEach(button => button.click());
+  if (changed) $detail.scrollTop = 0;
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1610,6 +1658,7 @@ $("btnClear").addEventListener("click", () => {
   state.securitySchemes = {};
   state.requestCount = 0;
   state.selectedKey = null;
+  state.detailTab = "details";
   state.hiddenServers.clear();
   state.logExpanded = false;
   state.logExpandedRows.clear();
@@ -1675,7 +1724,10 @@ function today() {
  * @returns {boolean} Whether a file was written
  */
 function exportMaskedExamples(endpoints, name) {
-  const doc = buildMaskedExamples(endpoints, { rules: state.sensitiveRules });
+  const doc = buildMaskedExamples(endpoints, {
+    rules: state.sensitiveRules,
+    compactArrays: $("optCompactArrays").checked
+  });
   if (doc.examples.length === 0) {
     showToast("No responses captured for these endpoints");
     return false;
@@ -2077,7 +2129,7 @@ function renderHeaders(snap) {
     ["Request Headers", snap.headers || []],
     ["Response Headers", snap.responseHeaders || []]
   ];
-  return `<details class="detail-section">
+  return `<details class="detail-section" data-detail-tabs="details headers">
     <summary class="detail-section-title">Headers (latest request)</summary>
     ${searchBarHtml("headersSearch", "Search in headers...", true)}
     <div id="headersContent">${groups.map(([label, headers]) => `
@@ -2148,7 +2200,7 @@ function renderSensitiveRulesList(endpointKey) {
       <button class="header-reveal" data-remove-key="${escText(key)}" title="Remove mark">✕</button></td></tr>`;
   }
 
-  return `<div class="detail-section">
+  return `<div class="detail-section" data-detail-tabs="details payload response schema" data-marks>
     <div class="detail-section-title">Sensitive fields
       <span class="sens-actions">
         <button class="btn btn-sm" data-sens-action="export" title="Download all marks as JSON">↓ Export marks</button>

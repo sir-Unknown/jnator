@@ -236,6 +236,11 @@
     }
     .detail-empty svg { width: 48px; height: 48px; opacity: 0.3; }
     .detail-section { margin-bottom: 20px; }
+    .detail-tabs { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--border); background: var(--bg-primary); }
+    .detail-tab { padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); cursor: pointer; font: inherit; }
+    .detail-tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+    .detail-tab:hover { color: var(--text-primary); }
+    .detail-panel[data-active-tab="schema"] .resp-tab { display: none; }
     .detail-section-title {
       font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;
       color: var(--text-muted); margin-bottom: 8px; padding-bottom: 4px;
@@ -590,6 +595,11 @@
           title="The captured requests and responses as they are, for your own reference (*.original.json). Contains real data, including passwords, tokens and cookies: do not share.">
           Save Original Responses <span class="menu-hint menu-warn">requests + responses, real data, do not share</span>
         </button>
+        <div class="menu-sep"></div>
+        <label class="menu-item" title="Only masked JSON bodies: keep the first example of each distinct set of keys and types, regardless of values. Originals stay complete.">
+          <span><input type="checkbox" id="optCompactArrays"> Compact repeated structures</span>
+          <span class="menu-hint">masked JSON lists only; originals unchanged</span>
+        </label>
         <div class="menu-sep"></div>
         <div class="menu-section" id="selectionMenuHint">Use ☐ Select endpoints to pick endpoints</div>
         <button class="menu-item" id="btnExportSelApi" role="menuitem" disabled>Save API Description of Selection</button>
