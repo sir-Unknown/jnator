@@ -1,0 +1,44 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { suggestCategory, hintRank, hintFor } from "../lib/key-hints.js";
+
+test("field names suggest a category regardless of case, separators and prefixes", () => {
+  const cases = {
+    email: ["email", "Email", "e_mail", "workEmail", "emailAddress", "mail", "contact-mail-address"],
+    phone: ["phone", "phoneNumber", "mobile_number", "telephone", "Fax", "tel", "msisdn"],
+    username: ["username", "user_name", "loginName", "accountName", "screenName", "nickname", "login"],
+    birthdate: ["birthDate", "date_of_birth", "dob", "birthday"],
+    address: ["address", "street", "postcode", "postalCode", "zip-code", "city", "latitude", "ip", "houseNumber"],
+    name: ["name", "firstName", "last_name", "displayName", "fullName", "surname", "ownerName", "parent_name", "authorName"],
+    organization: ["organization", "companyName", "department", "team", "employer"],
+    id: ["id", "userId", "person_id", "customerId", "bsn", "ssn", "nationalId"],
+    text: ["title", "message", "comment", "description"]
+  };
+  for (const [category, keys] of Object.entries(cases)) {
+    for (const key of keys) assert.equal(suggestCategory(key), category, `${key} → ${category}`);
+  }
+});
+
+test("ordinary technical names are not suggested", () => {
+  for (const key of ["fileName", "hostName", "className", "typeName", "status", "count", "createdAt", "valid", "grid", "url", "avatar", "href", "snail", "detail", "role", "page", "size"]) {
+    assert.equal(suggestCategory(key), null, key);
+  }
+});
+
+test("contact data ranks above names, names above ids, ids above free text; no hint has rank 0", () => {
+  const order = ["email", "name", "id", "organization", "text"].map(hintRank);
+  assert.deepEqual(order, [...order].sort((a, b) => b - a));
+  assert.equal(new Set(order).size, order.length);
+  assert.ok(hintRank("phone") === hintRank("email") && hintRank("username") === hintRank("email"));
+  assert.equal(hintRank(null), 0);
+  assert.equal(hintRank("custom-anything"), 0);
+  assert.equal(hintRank("keep"), 0);
+});
+
+test("the shape of a value fills in when the name says nothing, and never overrides the name", () => {
+  assert.equal(hintFor("contact", "email address"), "email");
+  assert.equal(hintFor("ref", "UUID"), "id");
+  assert.equal(hintFor("ref", "text"), null);
+  assert.equal(hintFor("", "email address"), "email");
+  assert.equal(hintFor("displayName", "email address"), "name", "the field name wins");
+});

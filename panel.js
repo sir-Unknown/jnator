@@ -17,7 +17,7 @@ import { urlParams, typedParamValue } from "./lib/form-params.js";
 import { findValueMatches, forEachValue, markableBodies, MIN_VALUE_QUERY } from "./lib/value-search.js";
 import { urlTokens, urlParts, isAbsoluteUrl, PART_LABELS } from "./lib/url-parts.js";
 import { summarizePrivacy, overviewValues } from "./lib/privacy-overview.js";
-import { collectValues, groupValues } from "./lib/value-inventory.js";
+import { collectValues, groupValues, rankValues } from "./lib/value-inventory.js";
 import { summarizeAll } from "./lib/global-overview.js";
 import { importKind, importProblem, harEntriesFromOriginals } from "./lib/import-originals.js";
 import {
@@ -850,8 +850,8 @@ function renderOverview(ep, endpointKey) {
 
 /** Review state of the Values tab, kept for the session. The values are shown: the tab exists to pick the sensitive ones. */
 const valuesView = {
-  scope: "all", group: "field", filter: "", unmarked: false, splitUrls: false, category: "",
-  shown: true, selected: new Set(), endpointKey: null, visible: [],
+  scope: "all", group: "field", sort: "az", filter: "", unmarked: false, splitUrls: false, category: "",
+  shown: true, selected: new Set(), endpointKey: null, visible: [], groups: [],
   revealed: new Set() // texts shown by a click on their bullets while hidden or marked; reset with the tab
 };
 const VALUES_LIMIT = 500;
@@ -864,6 +864,7 @@ function renderValuesTab() {
   $("valuesTab").innerHTML = `<div class="values-controls">
       ${state.selectedKey ? `<label>Scope ${select("scope", view.scope, [["all", "All endpoints"], ["endpoint", "This endpoint"]])}</label>` : ""}
       <label>Group by ${select("group", view.group, [["field", "Field name"], ["type", "Type of value"], ["none", "None"]])}</label>
+      <label>Order ${select("sort", view.sort, [["az", "A–Z"], ["sensitive", "Likely sensitive first"]])}</label>
       <label><input type="checkbox" data-values="splitUrls"${view.splitUrls ? " checked" : ""}> Split URLs into parts</label>
       <label><input type="checkbox" data-values="unmarked"${view.unmarked ? " checked" : ""}> Only unmarked</label>
       <input type="search" data-values="filter" placeholder="Filter values…" value="${escText(view.filter)}" aria-label="Filter values">
@@ -887,14 +888,17 @@ function renderValuesList() {
     endpointKey: endpointOnly ? state.selectedKey : undefined, splitUrls: view.splitUrls
   });
   const needle = view.filter.trim().toLowerCase();
-  const matching = values.filter(v => (!needle || v.text.toLowerCase().includes(needle))
-    && !(view.unmarked && (v.exact || v.ruled === v.count)));
+  // Ranked before the limit: values that look personal must not be cut off by it
+  const matching = rankValues(values.filter(v => (!needle || v.text.toLowerCase().includes(needle))
+    && !(view.unmarked && (v.exact || v.ruled === v.count))), view.sort);
   const visible = matching.slice(0, VALUES_LIMIT);
   view.visible = visible;
   const index = new Map(visible.map((v, i) => [v, i]));
   const done = v => v.exact || v.ruled === v.count; // marked everywhere it occurs: stays hidden
   let rows = "";
-  groupValues(visible, view.group).forEach((group, g) => {
+  // Kept, so that a group's number in a handler is the one that was drawn
+  view.groups = groupValues(visible, view.group, view.sort);
+  view.groups.forEach((group, g) => {
     // Alternating groups get a light background, and a blank line follows each group
     const band = g % 2 ? " values-band" : "";
     if (group.label) {
@@ -906,7 +910,8 @@ function renderValuesList() {
             ? ` <button class="header-reveal" data-values-group-remove="${g}" title="Remove the mark for every ${escAttr(group.key)} field">✕</button>` : ""}</span>`
         : "";
       rows += `<tr class="values-group${band}"><td colspan="6"><div class="values-group-head"><label><input type="checkbox" data-values-group="${g}"${all ? " checked" : ""}>
-        ${escText(group.label)} <span class="overview-source">${group.values.length}</span></label>${groupMark}</div></td></tr>`;
+        ${escText(group.label)} <span class="overview-source">${group.values.length}</span>
+        ${view.sort === "sensitive" && group.hint && !current ? `<span class="values-hint" title="A guess from the field name or the shape of its values">looks like ${escText(categoryById(rules, group.hint).label)}</span>` : ""}</label>${groupMark}</div></td></tr>`;
     }
     for (const v of group.values) {
       const i = index.get(v);
@@ -1009,7 +1014,7 @@ $detail.addEventListener("click", (e) => {
   } else {
     const groupRemove = e.target.closest("[data-values-group-remove]");
     if (groupRemove) {
-      const group = groupValues(valuesView.visible, valuesView.group)[Number(groupRemove.dataset.valuesGroupRemove)];
+      const group = valuesView.groups[Number(groupRemove.dataset.valuesGroupRemove)];
       deleteKeyRule(state.sensitiveRules, group.key);
       keepScroll(sensitiveRulesChanged);
       return;
@@ -1025,7 +1030,7 @@ $detail.addEventListener("change", (e) => {
   if (!e.target.closest("#valuesTab")) return;
   const target = e.target;
   if (target.matches("[data-values-group]")) {
-    const group = groupValues(valuesView.visible, valuesView.group)[Number(target.dataset.valuesGroup)];
+    const group = valuesView.groups[Number(target.dataset.valuesGroup)];
     setValuesSelected(group.values, target.checked);
   } else if (target.matches("[data-values-row]")) {
     setValuesSelected([valuesView.visible[Number(target.dataset.valuesRow)]], target.checked);
@@ -3085,7 +3090,7 @@ function openSelectMenu(button) {
       showToast(`Marked this value everywhere as ${categoryById(state.sensitiveRules, id).label}`);
     },
     group(id) {
-      const group = groupValues(valuesView.visible, valuesView.group)[index];
+      const group = valuesView.groups[index];
       setKeyRule(state.sensitiveRules, group.key, id);
       keepScroll(sensitiveRulesChanged);
       showToast(`Marked every “${group.key}” field on all endpoints as ${categoryById(state.sensitiveRules, id).label}`);

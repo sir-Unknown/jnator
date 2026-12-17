@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectValues, groupValues, classifyValue } from "../lib/value-inventory.js";
+import { collectValues, groupValues, rankValues, classifyValue } from "../lib/value-inventory.js";
 import { emptyRules, setFieldRule, setKeyRule, setValueRule } from "../lib/sensitive-categories.js";
 
 function endpoint(snapshots) {
@@ -83,6 +83,46 @@ test("a group knows the real field name a name mark can use; URL parts and unnam
   assert.deepEqual(byField.filter(g => g.key === null).map(g => g.label).every(label => label.startsWith("URL ") || label === "(no field name)"), true);
   assert.ok(groupValues(withParts, "type").every(g => g.key === null));
   assert.equal(groupValues(withParts, "none")[0].key, null);
+});
+
+test("values can be ordered with the personal-looking field names first, before any limit applies", () => {
+  const response = {
+    status: "open", note: "plain",
+    people: Array.from({ length: 6 }, (_, i) => ({ role: `role-${i}`, accountName: `acct-${i}`, phoneNumber: `+31 6 0000000${i}`, mail: `p${i}@sample.example` })),
+    contact: "someone@sample.example", ref: "6f9619ff-8b86-d011-b42d-00c04fc964ff", zeta: "z", alpha: "a"
+  };
+  const { values } = collectValues(new Map([["get /x", endpoint([{ response }])]]), emptyRules());
+  assert.equal(values.find(v => v.text === "acct-0").hint, "username");
+  assert.equal(values.find(v => v.text === "+31 6 00000001").hint, "phone");
+  assert.equal(values.find(v => v.text === "someone@sample.example").hint, "email", "the shape fills in for an unclear name");
+  assert.equal(values.find(v => v.text === "6f9619ff-8b86-d011-b42d-00c04fc964ff").hint, "id");
+  assert.equal(values.find(v => v.text === "role-0").hint, null);
+
+  const az = groupValues(values, "field", "az").map(g => g.label);
+  assert.deepEqual(az, [...az].sort((a, b) => a.localeCompare(b)), "A–Z is the plain alphabetical order");
+
+  const ranked = rankValues(values, "sensitive");
+  assert.equal(ranked.length, values.length);
+  assert.deepEqual(rankValues(values, "az"), values);
+  const sensitive = groupValues(ranked, "field", "sensitive");
+  const labels = sensitive.map(g => g.label);
+  assert.deepEqual(labels, ["accountName", "contact", "mail", "phoneNumber", "ref", "alpha", "note", "role", "status", "zeta"],
+    "contact data first (alphabetical among equals), then identifiers, then the names that suggest nothing, alphabetically");
+  assert.deepEqual(sensitive.map(g => g.hint), ["username", "email", "email", "phone", "id", null, null, null, null, null]);
+  assert.equal(sensitive.find(g => g.label === "role").hint, null);
+  // ranking keeps frequency as the tie-breaker inside a group and does not lose values
+  assert.equal(sensitive.reduce((n, g) => n + g.values.length, 0), values.length);
+  assert.ok(sensitive.find(g => g.label === "mail").values.every(v => v.hint === "email"));
+});
+
+test("hints are per field name, shown only when grouping by field name; other groupings still sort by their strongest value", () => {
+  const { values } = collectValues(new Map([["get /x", endpoint([{ response: { alpha: "a", email: "p@sample.example", count: 3 } }])]]), emptyRules());
+  assert.equal(groupValues(values, "type", "sensitive")[0].hint, null, "no hint for type groups");
+  assert.equal(groupValues(values, "type", "sensitive")[0].label, "email address", "the type group holding the email comes first");
+  assert.deepEqual(groupValues(values, "none", "sensitive").map(g => g.hint), [null]);
+  assert.equal(groupValues([], "field", "sensitive").length, 0);
+  const { values: parts } = collectValues(new Map([["get /x", endpoint([{ response: { link: "https://files.example.test/a?mail=x" } }])]]), emptyRules(), { splitUrls: true });
+  assert.ok(groupValues(parts, "field", "sensitive").filter(g => g.label.startsWith("URL ")).every(g => g.hint === null), "URL parts carry no name hint");
 });
 
 test("values are classified by shape and grouped by field name, type or not at all", () => {
