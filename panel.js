@@ -15,6 +15,7 @@ import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
 import { buildMaskedExamples, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/masked-examples.js";
 import { urlParams, typedParamValue } from "./lib/form-params.js";
 import { findValueMatches, forEachValue, MIN_VALUE_QUERY } from "./lib/value-search.js";
+import { summarizePrivacy } from "./lib/privacy-overview.js";
 import {
   BODY_KINDS, categoriesFor, categoryById, addCategory, childPath, itemPath, emptyRules, mergeRules, ruleFor,
   fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker, annotateSchema
@@ -37,7 +38,7 @@ const state = {
   requestCount: 0,
   capturing: true,
   selectedKey: null,
-  detailTab: "details",
+  detailTab: "overview",
 
   activeFilters: new Set(["get", "post", "put", "patch", "delete", "options", "head"]),
   textFilter: "",
@@ -797,6 +798,43 @@ function renderEndpointList() {
 // Detail Panel
 // ═══════════════════════════════════════════════════════════════════
 
+let overviewFields = [];
+
+function renderOverview(ep, endpointKey) {
+  const review = summarizePrivacy(ep, endpointKey, state.sensitiveRules);
+  overviewFields = review.filtered.concat(review.potential);
+  const latest = ep.snapshots[ep.snapshots.length - 1];
+  const table = (rows, offset) => rows.length ? `<div class="overview-fields"><table class="param-table">
+    <tr><th>Field</th><th>Category</th><th>Example marker</th><th></th></tr>
+    ${rows.map((row, i) => `<tr>
+      <td><span class="overview-source">${row.where}</span> ${escText(row.path || "(root)")}
+        ${row.count > 1 ? `<span class="overview-source">×${row.count}</span>` : ""}</td>
+      <td>${escText(categoryById(state.sensitiveRules, row.categoryId).label)}
+        ${row.source === "automatic" ? `<span class="overview-source">automatic</span>` : ""}</td>
+      <td><code>${escText(row.marker === "" ? '""' : String(row.marker))}</code></td>
+      <td><button class="btn btn-sm" data-overview-field="${offset + i}">${!row.editable ? "View" : row.source === "suggested" ? "Mark…" : "Edit…"}</button></td>
+    </tr>`).join("")}</table></div>` : `<p class="overview-note">None found in the captured samples.</p>`;
+  return `<div class="detail-section" data-detail-tabs="overview">
+    <div class="overview-summary">
+      <span>${escText(ep.baseUrl)}</span>
+      <span>${ep.hitCount} requests observed</span>
+      ${latest ? `<span>Latest status: ${escText(String(latest.responseStatus))}</span>` : ""}
+    </div>
+    <div class="detail-section-title">Privacy review
+      <span class="sens-actions">
+        <button class="btn btn-sm" data-sens-action="export">↓ Export marks</button>
+        <button class="btn btn-sm" data-sens-action="import">↑ Import marks</button>
+      </span>
+    </div>
+    <div class="detail-section-title">Marked &amp; automatically filtered (${review.filtered.length})</div>
+    ${table(review.filtered, 0)}
+    <div class="detail-section-title">Potentially sensitive keys (${review.potential.length})</div>
+    <p class="overview-note">Key-name hints only. Choose Mark… to review a category; no automatic changes.</p>
+    ${table(review.potential, review.filtered.length)}
+    <p class="overview-note">Example markers only; repeated fields are grouped by path. Original exports remain unredacted.</p>
+  </div>`;
+}
+
 function renderDetail(key) {
   const ep = state.endpoints.get(key);
   if (!ep) return;
@@ -813,15 +851,17 @@ function renderDetail(key) {
     <button class="btn btn-send btn-sm" id="btnEditResend" title="Edit and resend this request" style="margin-left:auto">✎ Edit &amp; Resend</button>
   </div>
   <div class="detail-tabs" role="tablist" aria-label="Endpoint details">
-    ${[["details", "Details"], ["headers", "Headers"], ["payload", "Payload"], ["response", "Response"], ["schema", "Schema"]].map(([tab, label]) =>
+    ${[["overview", "Overview"], ["headers", "Headers"], ["payload", "Payload"], ["response", "Response"], ["schema", "Schema"]].map(([tab, label]) =>
       `<button class="detail-tab" role="tab" id="detailTab_${tab}" data-detail-tab="${tab}" aria-controls="detailSections">${label}</button>`).join("")}
   </div>
   <div class="sens-hint">🏷 Click a value in the query parameters, request body or responses to mark it as sensitive and pick its kind.</div>
   <div id="detailSections" role="tabpanel">
   <p id="detailTabEmpty" hidden>No captured data for this tab.</p>`;
 
+  html += renderOverview(ep, key);
+
   // Server
-  html += `<div class="detail-section" data-detail-tabs="details headers">
+  html += `<div class="detail-section" data-detail-tabs="headers">
     <div class="detail-section-title">Server</div>
     <code style="color:var(--info)">${escHtml(ep.baseUrl)}</code>
     <span style="color:var(--text-muted); margin-left:8px">(${ep.hitCount} requests observed)</span>
@@ -835,7 +875,7 @@ function renderDetail(key) {
 
   // Auth
   if (ep.authScheme) {
-    html += `<div class="detail-section" data-detail-tabs="details headers schema">
+    html += `<div class="detail-section" data-detail-tabs="headers schema">
       <div class="detail-section-title">Authentication</div>
       <div class="schema-block">${escHtml(JSON.stringify(ep.authScheme, null, 2))}</div>
     </div>`;
@@ -843,7 +883,7 @@ function renderDetail(key) {
 
   // Path parameters
   if (ep.pathParams.length > 0) {
-    html += `<div class="detail-section" data-detail-tabs="details payload schema">
+    html += `<div class="detail-section" data-detail-tabs="payload schema">
       <div class="detail-section-title">Path Parameters</div>
       <table class="param-table">
         <tr><th>Name</th><th>Type</th><th>Example</th></tr>
@@ -860,7 +900,7 @@ function renderDetail(key) {
 
   // Query parameters
   if (ep.queryParams.length > 0) {
-    html += `<div class="detail-section" data-detail-tabs="details payload">
+    html += `<div class="detail-section" data-detail-tabs="payload">
       <div class="detail-section-title">Query Parameters</div>
       <table class="param-table">
         <tr><th>Name</th><th>Type</th></tr>
@@ -884,7 +924,7 @@ function renderDetail(key) {
   const hasRequestBody = ep.snapshots.some(s => s.body);
   const hasRequestSchema = ep.requestSchema && Object.keys(ep.requestSchema).length > 0;
   if (hasRequestBody || hasRequestSchema) {
-    html += `<div class="detail-section" data-detail-tabs="details payload schema">
+    html += `<div class="detail-section" data-detail-tabs="payload schema">
       <div class="detail-section-title">Request Body</div>
       <div class="resp-tabs" data-status="reqBody" style="display:flex;gap:0;margin-bottom:4px">
         <button class="resp-tab active" data-status="reqBody" data-view="body" style="padding:2px 10px;font-size:9px;border:1px solid var(--border);border-radius:3px 0 0 3px;background:var(--accent-glow);color:var(--accent);cursor:pointer;font-family:var(--mono)">Body</button>
@@ -912,7 +952,7 @@ function renderDetail(key) {
   // Responses — tabbed: Body (default) | Schema
   const statusCodes = Object.keys(ep.responses).sort();
   if (statusCodes.length > 0) {
-    html += `<div class="detail-section" data-detail-tabs="details response schema">
+    html += `<div class="detail-section" data-detail-tabs="response schema">
       <div class="detail-section-title">Responses</div>`;
 
     for (const status of statusCodes) {
@@ -951,7 +991,7 @@ function renderDetail(key) {
     // Reverse: newest first
     const snaps = [...ep.snapshots].reverse();
 
-    html += `<div class="detail-section">
+    html += `<div class="detail-section" data-detail-tabs="overview">
       <div class="detail-section-title" style="cursor:pointer" id="reqLogToggle">
         <span>Request Log (${snaps.length})</span>
         <span style="font-size:9px; color:var(--accent)">${state.logExpanded ? "▾ click to collapse" : "▸ click to expand"}</span>
@@ -1003,7 +1043,7 @@ function renderDetail(key) {
 
   // Sample URLs (compact fallback)
   if (ep.sampleUrls.length > 0 && ep.snapshots.length === 0) {
-    html += `<div class="detail-section">
+    html += `<div class="detail-section" data-detail-tabs="headers">
       <div class="detail-section-title">Sample URLs</div>
       <div class="schema-block" style="font-size:10px; padding:8px 12px">`;
     for (const sUrl of ep.sampleUrls) {
@@ -1305,6 +1345,7 @@ function selectDetailTab(tab) {
   const changed = state.detailTab !== tab;
   state.detailTab = tab;
   $detail.dataset.activeTab = tab;
+  $detail.querySelector(".sens-hint").hidden = tab === "overview";
   $detail.querySelectorAll(".detail-tab").forEach(button => {
     const active = button.dataset.detailTab === tab;
     button.setAttribute("aria-selected", String(active));
@@ -1313,7 +1354,7 @@ function selectDetailTab(tab) {
   $("detailSections").setAttribute("aria-labelledby", `detailTab_${tab}`);
   let visibleContent = false;
   $detail.querySelectorAll("#detailSections > .detail-section").forEach(section => {
-    const tabs = (section.dataset.detailTabs || "details").split(" ");
+    const tabs = (section.dataset.detailTabs || "overview").split(" ");
     section.hidden = !tabs.includes(tab);
     if (!section.hidden && !section.hasAttribute("data-marks")) visibleContent = true;
   });
@@ -1677,7 +1718,8 @@ $("btnClear").addEventListener("click", () => {
   state.securitySchemes = {};
   state.requestCount = 0;
   state.selectedKey = null;
-  state.detailTab = "details";
+  state.detailTab = "overview";
+  overviewFields = [];
   state.hiddenServers.clear();
   state.logExpanded = false;
   state.logExpandedRows.clear();
@@ -2160,7 +2202,7 @@ function renderHeaders(snap) {
     ["Request Headers", snap.headers || []],
     ["Response Headers", snap.responseHeaders || []]
   ];
-  return `<details class="detail-section" data-detail-tabs="details headers">
+  return `<details class="detail-section" data-detail-tabs="headers">
     <summary class="detail-section-title">Headers (latest request)</summary>
     ${searchBarHtml("headersSearch", "Search in headers...", true)}
     <div id="headersContent">${groups.map(([label, headers]) => `
@@ -2290,7 +2332,7 @@ function renderSensitiveRulesList(endpointKey) {
       <button class="header-reveal" data-remove-key="${escText(key)}" title="Remove mark">✕</button></td></tr>`;
   }
 
-  return `<div class="detail-section" data-detail-tabs="details payload response schema" data-marks>
+  return `<div class="detail-section" data-detail-tabs="payload response schema" data-marks>
     <div class="detail-section-title">Sensitive fields
       <span class="sens-actions">
         <button class="btn btn-sm" data-sens-action="export" title="Download all marks as JSON">↓ Export marks</button>
@@ -2387,16 +2429,16 @@ let _sensTarget = null;
 
 function openSensitivePicker(span) {
   const tree = span.closest("[data-where]");
-  const endpointKey = tree.dataset.endpoint;
-  if (!state.endpoints.has(endpointKey)) return;
-
   let value;
   try { value = JSON.parse(span.dataset.value ?? span.textContent); } catch { return; }
+  openFieldPicker({
+    endpointKey: tree.dataset.endpoint, path: span.dataset.path,
+    key: span.dataset.key, where: tree.dataset.where, params: tree.dataset.params === "1"
+  }, value, span.getBoundingClientRect());
+}
 
-  const path = span.dataset.path;
-  const key = span.dataset.key;
-  const where = tree.dataset.where;
-  const isParams = tree.dataset.params === "1";
+function openFieldPicker({ endpointKey, path, key, where, params: isParams }, value, rect) {
+  if (!state.endpoints.has(endpointKey)) return;
   const rule = ruleFor(state.sensitiveRules, fieldRulesFor(state.sensitiveRules, where, endpointKey), path, key);
   const anonymizer = createAnonymizer();
   const automatic = isParams && typeof value === "string"
@@ -2423,7 +2465,6 @@ function openSensitivePicker(span) {
   _sensTarget = { path, key, where, endpointKey };
 
   // Below the value, kept inside the window
-  const rect = span.getBoundingClientRect();
   const { offsetWidth: w, offsetHeight: h } = $sensPicker;
   const left = Math.max(8, Math.min(rect.left, window.innerWidth - w - 8));
   const top = rect.bottom + 4 + h > window.innerHeight ? Math.max(8, rect.top - h - 4) : rect.bottom + 4;
@@ -2526,6 +2567,16 @@ document.addEventListener("click", (e) => {
     setValueConcealed(span, span.dataset.concealed !== "true");
     closeSensitivePicker();
     refreshValueSearch(span);
+    return;
+  }
+  const overviewButton = e.target.closest("[data-overview-field]");
+  if (overviewButton) {
+    const field = overviewFields[Number(overviewButton.dataset.overviewField)];
+    if (field.editable) openFieldPicker(field, field.sample, overviewButton.getBoundingClientRect());
+    else {
+      closeSensitivePicker();
+      selectDetailTab(field.where === "response" ? "response" : "payload");
+    }
     return;
   }
   const valueSpan = e.target.closest(".json-tree .jv");

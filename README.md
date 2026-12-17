@@ -27,7 +27,8 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - Endpoint grouping by server
 - Method and text filtering
 - Color flags for endpoint triage
-- One detail view in the right pane with **Details**, **Headers**, **Payload**, **Response** and **Schema** tabs; **Details** is the complete overview, including the request log
+- One detail view in the right pane with **Overview**, **Headers**, **Payload**, **Response** and **Schema** tabs
+- **Overview** is a compact privacy review: endpoint summary, marked/automatically filtered fields, and potentially sensitive keys with category actions; no raw values, full bodies or schemas
 - Response body search
 - Copy button for request/response bodies and schemas
 - Resizable, collapsible endpoint list: drag the divider (or focus it and use ←/→), click its button or double-click it to collapse
@@ -114,6 +115,10 @@ Pages (HTML) keep their content type, the body becomes `<str:N>`. A redirect rec
 **Save Original Responses** writes the requests and responses exactly as captured to `jnator-<date>.original.json`, for your own reference. It holds the same entries in the same order as the masked file (entry *i* belongs to example *i*): URL, query params, request headers and body, status, response headers, redirect target, capture time and response body. Nothing is redacted, so the file also holds passwords, tokens and cookies from the traffic. Keep it on your machine and do not share or commit it.
 
 ### Marking Sensitive Fields
+
+**Overview** groups observed fields by body kind and field path across retained samples, so repeated list items do not fill the screen. **Marked & automatically filtered** lists your sensitive marks and keys automatically treated as secrets in masked exports. **Potentially sensitive keys** suggests fields from generic key names (such as email, phone, name, address or identifiers); it does not inspect their values or apply marks automatically. **Mark…** opens the normal category picker, including your own categories. **Edit…** changes an existing mark. **View** opens Payload or Response for a secret object that is masked as a whole. Fields explicitly marked **keep** are not suggested again.
+
+Only example markers are shown in this review, never the captured values. Suggestions are hints, not a privacy guarantee. Unmarked values still receive type markers in masked exports, while original exports remain unredacted. Full headers, parameters, bodies and schemas are in their dedicated tabs. The request log remains available as a collapsible section on Overview.
 
 Click a value in the endpoint details (request body, query parameters or responses) to give it a category. The category is appended to the marker, so you can see what the value was: `<str:10:name>`, `<int:id>`. When an endpoint returned several status codes, each status has its own response body and schema.
 

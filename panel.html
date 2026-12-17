@@ -236,6 +236,11 @@
     }
     .detail-empty svg { width: 48px; height: 48px; opacity: 0.3; }
     .detail-section { margin-bottom: 20px; }
+    .overview-summary { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 0 16px; color: var(--text-secondary); font-size: 11px; }
+    .overview-fields { max-height: 200px; overflow: auto; margin-bottom: 16px; }
+    .overview-fields th { position: sticky; top: 0; background: var(--bg-primary); }
+    .overview-note { color: var(--text-muted); font-size: 11px; line-height: 1.5; margin: 6px 0 14px; }
+    .overview-source { color: var(--text-muted); font-size: 10px; }
     .detail-tabs { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--border); background: var(--bg-primary); }
     .detail-tab { padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); cursor: pointer; font: inherit; }
     .detail-tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
