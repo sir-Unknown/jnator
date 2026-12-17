@@ -925,6 +925,15 @@ function renderValuesList() {
   view.visible = visible;
   const index = new Map(visible.map((v, i) => [v, i]));
   const done = v => v.exact || v.ruled === v.count; // marked everywhere it occurs: stays hidden
+  // One choice per row, so a single value can be marked where it is listed
+  const optionsFor = new Map();
+  const rowOptions = (current) => {
+    if (!optionsFor.has(current ?? "")) {
+      optionsFor.set(current ?? "", `<option value=""${current ? "" : " selected"} disabled>Mark as…</option>${categoriesFor(rules).map(c =>
+        `<option value="${c.id}"${c.id === current ? " selected" : ""}>${escText(c.label)}</option>`).join("")}`);
+    }
+    return optionsFor.get(current ?? "");
+  };
 
   let rows = "";
   groupValues(visible, view.group).forEach((group, g) => {
@@ -939,10 +948,11 @@ function renderValuesList() {
       const display = partial ? partial.masked : v.text;
       const shownText = view.shown && !done(v) ? escText(display.length > 160 ? `${display.slice(0, 160)}…` : display)
         : `${partBullets(v.text)} <span class="overview-source">(${[...v.text].length})</span>`;
-      const marked = v.exact
-        ? `${escText(categoryById(rules, v.exact).label)} <button class="header-reveal" data-values-remove="${i}" title="Remove mark">✕</button>`
-        : v.ruled ? `${v.ruled === v.count ? "marked" : `${v.ruled} of ${v.count} marked`} by field`
+      const status = v.ruled ? `${v.ruled === v.count ? "marked" : `${v.ruled} of ${v.count} marked`} by field`
         : partial ? `${escText(partial.label)} (URL part)` : "";
+      const marked = `${status ? `<span class="overview-source">${status}</span> ` : ""}<select class="values-row-category" data-values-row-category="${i}"
+        aria-label="Kind of data for this value">${rowOptions(v.exact)}</select>${v.exact
+          ? ` <button class="header-reveal" data-values-remove="${i}" title="Remove mark">✕</button>` : ""}`;
       rows += `<tr>
         <td><input type="checkbox" data-values-row="${i}"${view.selected.has(v.text) ? " checked" : ""} aria-label="Select value"></td>
         <td class="values-text">${shownText}</td><td>${escText(v.type)}</td><td>×${v.count}</td>
@@ -1001,8 +1011,15 @@ function applyValuesMark() {
     setValueRule(rules, v.text, valuesView.category);
     valuesView.selected.delete(v.text);
   }
-  sensitiveRulesChanged();
+  keepScroll(sensitiveRulesChanged);
   showToast(`Marked ${chosen.length} value${chosen.length === 1 ? "" : "s"} everywhere as ${categoryById(rules, valuesView.category).label}`);
+}
+
+/** Marking rebuilds the detail view; the list stays where the user is working. */
+function keepScroll(action) {
+  const top = $detail.scrollTop;
+  action();
+  $detail.scrollTop = top;
 }
 
 $detail.addEventListener("click", (e) => {
@@ -1020,14 +1037,19 @@ $detail.addEventListener("click", (e) => {
     const remove = e.target.closest("[data-values-remove]");
     if (!remove) return;
     deleteValueRule(state.sensitiveRules, valuesView.visible[Number(remove.dataset.valuesRemove)].text);
-    sensitiveRulesChanged();
+    keepScroll(sensitiveRulesChanged);
   }
 });
 
 $detail.addEventListener("change", (e) => {
   if (!e.target.closest("#valuesTab")) return;
   const target = e.target;
-  if (target.matches("[data-values-all]")) setValuesSelected(valuesView.visible, target.checked);
+  if (target.matches("[data-values-row-category]")) {
+    const value = valuesView.visible[Number(target.dataset.valuesRowCategory)];
+    setValueRule(state.sensitiveRules, value.text, target.value);
+    keepScroll(sensitiveRulesChanged);
+    showToast(`Marked this value everywhere as ${categoryById(state.sensitiveRules, target.value).label}`);
+  } else if (target.matches("[data-values-all]")) setValuesSelected(valuesView.visible, target.checked);
   else if (target.matches("[data-values-group]")) {
     const group = groupValues(valuesView.visible, valuesView.group)[Number(target.dataset.valuesGroup)];
     setValuesSelected(group.values, target.checked);
