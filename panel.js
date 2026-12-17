@@ -14,11 +14,15 @@ import { shouldCapture, sanitizeHeaders, detectAuth, detectQueryAuth } from "./l
 import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
 import { buildMaskedExamples, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/masked-examples.js";
 import { urlParams, typedParamValue } from "./lib/form-params.js";
-import { findValueMatches, forEachValue, MIN_VALUE_QUERY } from "./lib/value-search.js";
+import { findValueMatches, forEachValue, markableBodies, MIN_VALUE_QUERY } from "./lib/value-search.js";
+import { urlTokens, urlParts, PART_LABELS } from "./lib/url-parts.js";
 import { summarizePrivacy, overviewValues } from "./lib/privacy-overview.js";
+import { collectValues, groupValues } from "./lib/value-inventory.js";
+import { summarizeAll } from "./lib/global-overview.js";
 import {
   BODY_KINDS, categoriesFor, categoryById, addCategory, childPath, itemPath, emptyRules, mergeRules, ruleFor,
-  fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker, annotateSchema
+  fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker, annotateSchema,
+  valueKey, setValueRule, deleteValueRule, exportableRules
 } from "./lib/sensitive-categories.js";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -490,7 +494,7 @@ function openMarkDialog() {
 
   let rows = "";
   matches.forEach((m, i) => {
-    const rule = ruleFor(state.sensitiveRules, fieldRulesFor(state.sensitiveRules, m.where, m.endpointKey), m.path, m.key);
+    const rule = ruleFor(state.sensitiveRules, fieldRulesFor(state.sensitiveRules, m.where, m.endpointKey), m.path, m.key, m.sample);
     rows += `<tr>
       <td><input type="checkbox" class="mark-row" data-idx="${i}" checked></td>
       <td><span class="method-badge ${m.method}">${m.method.toUpperCase()}</span> ${escText(m.endpointPath)}</td>
@@ -654,6 +658,22 @@ function renderHiddenServersBar() {
 // Endpoint List Rendering
 // ═══════════════════════════════════════════════════════════════════
 
+function selectEndpoint(key) {
+  if (state.selectedKey !== key) {
+    state.logExpanded = false;
+    state.logExpandedRows.clear();
+  }
+  state.selectedKey = key;
+  renderEndpointList();
+  renderDetail(key);
+}
+
+function showGlobalOverview() {
+  state.selectedKey = null;
+  renderEndpointList();
+  renderGlobalOverview();
+}
+
 function renderEndpointList() {
   const filtered = getFilteredEndpoints();
 
@@ -674,6 +694,10 @@ function renderEndpointList() {
 
   // Apply select-mode class for CSS targeting
   $list.classList.toggle("select-mode", state.selectMode);
+
+  if (state.endpoints.size > 0) {
+    html += `<div class="home-item${state.selectedKey ? "" : " selected"}" data-overview-home role="button" tabindex="0">◎ All endpoints · overview</div>`;
+  }
 
   for (const [server, endpoints] of sortedGroups) {
     endpoints.sort((a, b) => {
@@ -732,6 +756,17 @@ function renderEndpointList() {
 
   $list.innerHTML = html;
 
+  const home = $list.querySelector("[data-overview-home]");
+  if (home) {
+    home.addEventListener("click", showGlobalOverview);
+    home.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      showGlobalOverview();
+    });
+  }
+  if (!state.selectedKey) scheduleGlobalOverview();
+
   // Click handlers — endpoints
   $list.querySelectorAll(".endpoint-item").forEach(el => {
     el.addEventListener("click", (e) => {
@@ -758,14 +793,7 @@ function renderEndpointList() {
       // Inside global flag picker → ignore
       if (e.target.closest(".flag-picker-global")) return;
 
-      // Normal endpoint selection
-      if (state.selectedKey !== el.dataset.key) {
-        state.logExpanded = false;
-        state.logExpandedRows.clear();
-      }
-      state.selectedKey = el.dataset.key;
-      renderEndpointList();
-      renderDetail(el.dataset.key);
+      selectEndpoint(el.dataset.key);
     });
   });
 
@@ -812,7 +840,8 @@ function renderOverview(ep, endpointKey) {
       <td><span class="overview-source">${row.where}</span> ${escText(row.path || "(root)")}
         ${row.count > 1 ? `<span class="overview-source">×${row.count}</span>` : ""}</td>
       <td>${escText(categoryById(state.sensitiveRules, row.categoryId).label)}
-        ${row.source === "automatic" ? `<span class="overview-source">automatic</span>` : ""}</td>
+        ${row.source === "automatic" ? `<span class="overview-source">automatic</span>` : ""}
+        ${row.valueKey !== undefined ? `<span class="overview-source">exact value</span>` : ""}</td>
       <td><code>${escText(row.marker === "" ? '""' : String(row.marker))}</code>
         <button class="header-reveal" data-overview-reveal="${offset + i}" aria-expanded="false" aria-controls="overviewValue_${offset + i}" aria-label="Show captured value" title="Show captured value">👁</button>
         <div class="overview-value" id="overviewValue_${offset + i}" hidden>
@@ -847,6 +876,336 @@ function renderOverview(ep, endpointKey) {
   </div>`;
 }
 
+/** Review state of the Values tab: kept for the session, shown values reset with the tab or endpoint. */
+const valuesView = {
+  scope: "all", group: "field", filter: "", unmarked: false, splitUrls: false, category: "",
+  shown: false, selected: new Set(), endpointKey: null, visible: []
+};
+const VALUES_LIMIT = 500;
+
+function renderValuesTab() {
+  const view = valuesView;
+  const select = (name, current, options) =>
+    `<select data-values="${name}">${options.map(([value, label]) =>
+      `<option value="${value}"${value === current ? " selected" : ""}>${label}</option>`).join("")}</select>`;
+  const categories = categoriesFor(state.sensitiveRules).map(c =>
+    `<option value="${c.id}"${c.id === view.category ? " selected" : ""}>${escText(c.label)}</option>`).join("");
+
+  $("valuesTab").innerHTML = `<div class="values-controls">
+      ${state.selectedKey ? `<label>Scope ${select("scope", view.scope, [["all", "All endpoints"], ["endpoint", "This endpoint"]])}</label>` : ""}
+      <label>Group by ${select("group", view.group, [["field", "Field name"], ["type", "Type of value"], ["none", "None"]])}</label>
+      <label><input type="checkbox" data-values="splitUrls"${view.splitUrls ? " checked" : ""}> Split URLs into parts</label>
+      <label><input type="checkbox" data-values="unmarked"${view.unmarked ? " checked" : ""}> Only unmarked</label>
+      <input type="search" data-values="filter" placeholder="Filter values…" value="${escText(view.filter)}" aria-label="Filter values">
+      <button class="btn btn-sm" data-values-toggle></button>
+    </div>
+    <div class="values-controls">
+      <label>Kind of data <select id="valuesCategory" data-values="category">
+        <option value=""${view.category ? "" : " selected"} disabled>Choose…</option>${categories}</select></label>
+      <button class="btn btn-sm" data-values-addcat>Add category…</button>
+      <button class="btn btn-primary btn-sm" data-values-apply>Mark selected everywhere</button>
+      <span class="overview-source" id="valuesSelected" role="status"></span>
+    </div>
+    ${categoryFormHtml("values")}
+    <div id="valuesList"></div>`;
+  renderValuesList();
+}
+
+function renderValuesList() {
+  const view = valuesView;
+  const rules = state.sensitiveRules;
+  const endpointOnly = view.scope === "endpoint" && state.selectedKey;
+  const { values, automaticSecrets } = collectValues(state.endpoints, rules, {
+    endpointKey: endpointOnly ? state.selectedKey : undefined, splitUrls: view.splitUrls
+  });
+  const needle = view.filter.trim().toLowerCase();
+  const matching = values.filter(v => (!needle || v.text.toLowerCase().includes(needle))
+    && !(view.unmarked && (v.exact || v.ruled === v.count)));
+  const visible = matching.slice(0, VALUES_LIMIT);
+  view.visible = visible;
+  const index = new Map(visible.map((v, i) => [v, i]));
+  const done = v => v.exact || v.ruled === v.count; // marked everywhere it occurs: stays hidden
+
+  let rows = "";
+  groupValues(visible, view.group).forEach((group, g) => {
+    if (group.label) {
+      const all = group.values.every(v => view.selected.has(v.text));
+      rows += `<tr class="values-group"><td colspan="6"><label><input type="checkbox" data-values-group="${g}"${all ? " checked" : ""}>
+        ${escText(group.label)} <span class="overview-source">${group.values.length}</span></label></td></tr>`;
+    }
+    for (const v of group.values) {
+      const i = index.get(v);
+      const partial = v.exact ? null : partMaskedUrl(v.text); // a URL with marked parts keeps them hidden
+      const display = partial ? partial.masked : v.text;
+      const shownText = view.shown && !done(v) ? escText(display.length > 160 ? `${display.slice(0, 160)}…` : display)
+        : `${partBullets(v.text)} <span class="overview-source">(${[...v.text].length})</span>`;
+      const marked = v.exact
+        ? `${escText(categoryById(rules, v.exact).label)} <button class="header-reveal" data-values-remove="${i}" title="Remove mark">✕</button>`
+        : v.ruled ? `${v.ruled === v.count ? "marked" : `${v.ruled} of ${v.count} marked`} by field`
+        : partial ? `${escText(partial.label)} (URL part)` : "";
+      rows += `<tr>
+        <td><input type="checkbox" data-values-row="${i}"${view.selected.has(v.text) ? " checked" : ""} aria-label="Select value"></td>
+        <td class="values-text">${shownText}</td><td>${escText(v.type)}</td><td>×${v.count}</td>
+        <td class="overview-source">${v.fields.map(escText).join(", ")}${v.moreFields ? ` +${v.moreFields}` : ""}</td>
+        <td>${marked}</td></tr>`;
+    }
+  });
+
+  const occurrences = matching.reduce((sum, v) => sum + v.count, 0);
+  $("valuesList").innerHTML = `<p class="overview-note">${matching.length} unique value${matching.length === 1 ? "" : "s"}
+      (${occurrences} occurrences) in ${endpointOnly ? "this endpoint" : "all endpoints"}${matching.length > VALUES_LIMIT
+        ? `; the first ${VALUES_LIMIT} are shown, filter to narrow down` : ""}.
+      ${automaticSecrets ? `${automaticSecrets} value${automaticSecrets === 1 ? "" : "s"} in secret fields ${automaticSecrets === 1 ? "is" : "are"} not listed.` : ""}
+      Values are hidden until you show them, and marked values stay hidden.</p>
+    ${visible.length ? `<table class="param-table values-table">
+      <tr><th><input type="checkbox" data-values-all aria-label="Select all shown"></th><th>Value</th><th>Type</th><th>Count</th><th>Where</th><th>Marked</th></tr>
+      ${rows}</table>` : `<p class="overview-note">No values match.</p>`}`;
+  const toggle = $detail.querySelector("[data-values-toggle]");
+  toggle.textContent = view.shown ? "🙈 Hide values" : "👁 Show values";
+  toggle.setAttribute("aria-pressed", String(view.shown));
+  updateValuesSelection();
+}
+
+/** Only rows that are listed can be marked, so the count and the action follow the shown rows. */
+function selectedValues() {
+  return valuesView.visible.filter(v => valuesView.selected.has(v.text));
+}
+
+function updateValuesSelection() {
+  const chosen = selectedValues().length;
+  $("valuesSelected").textContent = chosen ? `${chosen} selected` : "";
+  const all = $detail.querySelector("[data-values-all]");
+  if (all) all.checked = chosen > 0 && chosen === valuesView.visible.length;
+}
+
+function setValuesSelected(values, selected) {
+  for (const v of values) {
+    if (selected) valuesView.selected.add(v.text);
+    else valuesView.selected.delete(v.text);
+  }
+  renderValuesList();
+}
+
+function applyValuesMark() {
+  const rules = state.sensitiveRules;
+  if (!valuesView.category) {
+    showToast("Choose a kind of data first");
+    return;
+  }
+  const chosen = selectedValues();
+  if (chosen.length === 0) {
+    showToast("No values selected");
+    return;
+  }
+  for (const v of chosen) {
+    setValueRule(rules, v.text, valuesView.category);
+    valuesView.selected.delete(v.text);
+  }
+  sensitiveRulesChanged();
+  showToast(`Marked ${chosen.length} value${chosen.length === 1 ? "" : "s"} everywhere as ${categoryById(rules, valuesView.category).label}`);
+}
+
+$detail.addEventListener("click", (e) => {
+  if (!e.target.closest("#valuesTab")) return;
+  if (e.target.closest("[data-values-toggle]")) {
+    valuesView.shown = !valuesView.shown;
+    renderValuesList();
+  } else if (e.target.closest("[data-values-apply]")) {
+    applyValuesMark();
+  } else if (e.target.closest("[data-values-addcat]")) {
+    const form = $detail.querySelector('[data-category-form="values"]');
+    form.hidden = false;
+    form.elements.categoryName.focus();
+  } else {
+    const remove = e.target.closest("[data-values-remove]");
+    if (!remove) return;
+    deleteValueRule(state.sensitiveRules, valuesView.visible[Number(remove.dataset.valuesRemove)].text);
+    sensitiveRulesChanged();
+  }
+});
+
+$detail.addEventListener("change", (e) => {
+  if (!e.target.closest("#valuesTab")) return;
+  const target = e.target;
+  if (target.matches("[data-values-all]")) setValuesSelected(valuesView.visible, target.checked);
+  else if (target.matches("[data-values-group]")) {
+    const group = groupValues(valuesView.visible, valuesView.group)[Number(target.dataset.valuesGroup)];
+    setValuesSelected(group.values, target.checked);
+  } else if (target.matches("[data-values-row]")) {
+    setValuesSelected([valuesView.visible[Number(target.dataset.valuesRow)]], target.checked);
+  } else if (target.dataset.values === "category") {
+    valuesView.category = target.value;
+  } else if (target.dataset.values) {
+    const name = target.dataset.values;
+    valuesView[name] = target.type === "checkbox" ? target.checked : target.value;
+    if (name !== "filter") renderValuesList();
+  }
+});
+
+$detail.addEventListener("input", (e) => {
+  if (e.target.dataset.values !== "filter") return;
+  valuesView.filter = e.target.value;
+  renderValuesList();
+});
+
+$detail.addEventListener("submit", (e) => {
+  const form = e.target.closest('[data-category-form="values"]');
+  if (!form) return;
+  e.preventDefault();
+  const category = categoryFromForm(form);
+  if (!category) return;
+  valuesView.category = category.id;
+  renderValuesTab();
+});
+
+// ─── All endpoints ───────────────────────────────────────────────
+
+let globalKeys = [];
+let _globalTimer = null;
+
+/** Refresh the all-endpoints view at most every 400 ms while captures arrive, and never while the user types in it. */
+function scheduleGlobalOverview() {
+  if (_globalTimer) return;
+  _globalTimer = setTimeout(() => {
+    _globalTimer = null;
+    if (state.selectedKey || state.endpoints.size === 0) return;
+    if ($detail.contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) {
+      scheduleGlobalOverview();
+      return;
+    }
+    renderGlobalOverview();
+  }, 400);
+}
+
+function renderGlobalOverview() {
+  if (state.selectedKey || state.endpoints.size === 0) return;
+  closeSensitivePicker();
+  if (state.detailTab !== "values") state.detailTab = "overview";
+  if (valuesView.endpointKey !== null) {
+    valuesView.endpointKey = null;
+    valuesView.shown = false;
+    valuesView.selected.clear();
+  }
+  const rules = state.sensitiveRules;
+  const report = summarizeAll(state.endpoints, rules);
+  const t = report.totals;
+  const unique = collectValues(state.endpoints, rules).values.length;
+  globalKeys = report.keys.slice(0, 100);
+  const label = (id) => escText(categoryById(rules, id).label);
+  const options = (current) => categoriesFor(rules).map(c =>
+    `<option value="${c.id}"${c.id === current ? " selected" : ""}>${escText(c.label)}</option>`).join("");
+
+  const keyRows = globalKeys.map((k, i) => `<tr>
+    <td><input type="checkbox" data-global-key="${i}" aria-label="Select ${escText(k.key)}"></td>
+    <td><code>${escText(k.key)}</code></td>
+    <td><select data-global-category="${i}" aria-label="Kind of data for ${escText(k.key)}">${options(k.categoryId)}</select></td>
+    <td>${k.endpoints} endpoint${k.endpoints === 1 ? "" : "s"}</td><td>×${k.count}</td></tr>`).join("");
+
+  const attention = report.endpoints.filter(e => e.suggestions || e.automatic || e.marked).slice(0, 30)
+    .map(e => `<tr data-global-open="${escAttr(e.endpointKey)}" tabindex="0" role="button">
+      <td><span class="method-badge ${e.endpoint.method}">${e.endpoint.method.toUpperCase()}</span> ${escText(e.endpoint.path)}
+        <span class="overview-source">${escText(e.endpoint.baseUrl.replace(/^https?:\/\//, ""))}</span></td>
+      <td>${e.suggestions}</td><td>${e.automatic}</td><td>${e.marked}</td></tr>`).join("");
+
+  let marks = "";
+  for (const where of BODY_KINDS) {
+    for (const [endpointKey, paths] of Object.entries(rules[where])) {
+      for (const [path, id] of Object.entries(paths)) {
+        marks += `<tr><td>${where}: ${escText(path || "(root)")} <span class="overview-source">${escText(endpointKey)}</span></td>
+          <td>${label(id)} — this field <button class="header-reveal" data-remove-field="${escText(path)}" data-where="${where}"
+            data-endpoint="${escAttr(endpointKey)}" title="Remove mark">✕</button></td></tr>`;
+      }
+    }
+  }
+  for (const [key, id] of Object.entries(rules.keys)) {
+    marks += `<tr><td>every "${escText(key)}"</td><td>${label(id)} — all endpoints
+      <button class="header-reveal" data-remove-key="${escText(key)}" title="Remove mark">✕</button></td></tr>`;
+  }
+  for (const [text, id] of Object.entries(rules.values)) {
+    marks += `<tr><td>exact value ${concealedTextHtml(text)}</td><td>${label(id)} — everywhere
+      <button class="header-reveal" data-remove-value="${escText(text)}" title="Remove mark">✕</button></td></tr>`;
+  }
+
+  $detail.innerHTML = `<div class="detail-header"><span class="detail-path">All endpoints</span></div>
+  <div class="detail-tabs" role="tablist" aria-label="All endpoints">
+    ${[["overview", "Overview"], ["values", "Values"]].map(([tab, name]) =>
+      `<button class="detail-tab" role="tab" id="detailTab_${tab}" data-detail-tab="${tab}" aria-controls="detailSections">${name}</button>`).join("")}
+  </div>
+  <div class="sens-hint" hidden></div>
+  <div id="detailSections" role="tabpanel">
+  <p id="detailTabEmpty" hidden>No captured data for this tab.</p>
+  <div class="detail-section" id="globalOverview" data-detail-tabs="overview">
+    <div class="overview-summary">
+      <span>${t.endpoints} endpoint${t.endpoints === 1 ? "" : "s"}</span><span>${t.servers} server${t.servers === 1 ? "" : "s"}</span>
+      <span>${t.requests} requests</span><span>${unique} unique values</span>
+      <span>${t.fieldMarks} field mark${t.fieldMarks === 1 ? "" : "s"}</span><span>${t.nameMarks} name mark${t.nameMarks === 1 ? "" : "s"}</span>
+      <span>${t.valueMarks} exact value${t.valueMarks === 1 ? "" : "s"}</span>${t.categories ? `<span>${t.categories} custom categor${t.categories === 1 ? "y" : "ies"}</span>` : ""}
+    </div>
+    <div class="detail-section-title">Potentially sensitive field names (${report.keys.length})
+      <span class="sens-actions"><button class="btn btn-primary btn-sm" data-global-apply>Mark selected everywhere</button></span></div>
+    <p class="overview-note">Key-name hints across all endpoints. A mark applies to every field with that exact name; nothing is applied automatically.
+      Check the actual values in the Values tab or an endpoint's Overview.${report.keys.length > globalKeys.length ? ` The first ${globalKeys.length} are shown.` : ""}</p>
+    ${keyRows ? `<div class="overview-fields"><table class="param-table">
+      <tr><th><input type="checkbox" data-global-all aria-label="Select all field names"></th><th>Field name</th><th>Kind of data</th><th>Where</th><th>Occurrences</th></tr>
+      ${keyRows}</table></div>` : `<p class="overview-note">None found in the captured samples.</p>`}
+    ${report.automaticKeys.length ? `<div class="detail-section-title">Filtered automatically</div>
+      <p class="overview-note">${report.automaticKeys.map(k =>
+        `<code>${escText(k.key)}</code> ×${k.count} (${k.endpoints} endpoint${k.endpoints === 1 ? "" : "s"})`).join(" · ")}</p>` : ""}
+    <div class="detail-section-title">Endpoints</div>
+    ${attention ? `<div class="overview-fields"><table class="param-table">
+      <tr><th>Endpoint</th><th>Suggestions</th><th>Automatic</th><th>Marked</th></tr>${attention}</table></div>
+      <p class="overview-note">Click an endpoint to open its Overview.</p>` : `<p class="overview-note">Nothing needs attention.</p>`}
+    <div class="detail-section-title">All marks
+      <span class="sens-actions">
+        <button class="btn btn-sm" data-sens-action="export" title="Download all marks as JSON">↓ Export marks</button>
+        <button class="btn btn-sm" data-sens-action="import" title="Add marks from a JSON file">↑ Import marks</button>
+      </span></div>
+    ${marks ? `<table class="param-table">${marks}</table>` : `<p class="overview-note">No marks yet.</p>`}
+  </div>
+  <div class="detail-section" data-detail-tabs="values" id="valuesTab"></div>
+  </div>`;
+  bindDetailTabs();
+  selectDetailTab(state.detailTab);
+}
+
+function applyGlobalKeys() {
+  const chosen = [...$detail.querySelectorAll("[data-global-key]:checked")];
+  if (chosen.length === 0) {
+    showToast("No field names selected");
+    return;
+  }
+  for (const box of chosen) {
+    const i = Number(box.dataset.globalKey);
+    setKeyRule(state.sensitiveRules, globalKeys[i].key, $detail.querySelector(`[data-global-category="${i}"]`).value);
+  }
+  sensitiveRulesChanged();
+  showToast(`Marked ${chosen.length} field name${chosen.length === 1 ? "" : "s"} everywhere`);
+}
+
+function openGlobalEndpoint(row) {
+  state.detailTab = "overview";
+  selectEndpoint(row.dataset.globalOpen);
+}
+
+$detail.addEventListener("click", (e) => {
+  if (!e.target.closest("#globalOverview")) return;
+  const row = e.target.closest("[data-global-open]");
+  if (row) openGlobalEndpoint(row);
+  else if (e.target.closest("[data-global-apply]")) applyGlobalKeys();
+});
+
+$detail.addEventListener("keydown", (e) => {
+  const row = e.target.closest("[data-global-open]");
+  if (!row || (e.key !== "Enter" && e.key !== " ")) return;
+  e.preventDefault();
+  openGlobalEndpoint(row);
+});
+
+$detail.addEventListener("change", (e) => {
+  if (!e.target.matches("[data-global-all]")) return;
+  $detail.querySelectorAll("[data-global-key]").forEach(box => { box.checked = e.target.checked; });
+});
+
 function hideOverviewValue(index) {
   const panel = $(`overviewValue_${index}`);
   panel.hidden = true;
@@ -863,7 +1222,7 @@ function showOverviewValue(index, position) {
   const field = overviewFields[index];
   let cursor = overviewValueStates.get(index);
   if (!cursor || position < cursor.position) {
-    cursor = { iterator: overviewValues(state.endpoints.get(field.endpointKey), field), position: -1 };
+    cursor = { iterator: overviewValues(state.endpoints.get(field.endpointKey), field, state.sensitiveRules), position: -1 };
     overviewValueStates.set(index, cursor);
   }
   while (cursor.position < position) {
@@ -894,6 +1253,11 @@ function renderDetail(key) {
   let html = "";
 
   closeSensitivePicker();
+  if (valuesView.endpointKey !== key) {
+    valuesView.endpointKey = key;
+    valuesView.shown = false;
+    valuesView.selected.clear();
+  }
   const latestSnap = ep.snapshots[ep.snapshots.length - 1];
 
   // Header with Edit & Resend
@@ -903,7 +1267,7 @@ function renderDetail(key) {
     <button class="btn btn-send btn-sm" id="btnEditResend" title="Edit and resend this request" style="margin-left:auto">✎ Edit &amp; Resend</button>
   </div>
   <div class="detail-tabs" role="tablist" aria-label="Endpoint details">
-    ${[["overview", "Overview"], ["headers", "Headers"], ["payload", "Payload"], ["response", "Response"], ["schema", "Schema"]].map(([tab, label]) =>
+    ${[["overview", "Overview"], ["values", "Values"], ["headers", "Headers"], ["payload", "Payload"], ["response", "Response"], ["schema", "Schema"]].map(([tab, label]) =>
       `<button class="detail-tab" role="tab" id="detailTab_${tab}" data-detail-tab="${tab}" aria-controls="detailSections">${label}</button>`).join("")}
   </div>
   <div class="sens-hint">🏷 Click a value in the query parameters, request body or responses to mark it as sensitive and pick its kind.</div>
@@ -911,6 +1275,7 @@ function renderDetail(key) {
   <p id="detailTabEmpty" hidden>No captured data for this tab.</p>`;
 
   html += renderOverview(ep, key);
+  html += `<div class="detail-section" data-detail-tabs="values" id="valuesTab"></div>`;
 
   // Server
   html += `<div class="detail-section" data-detail-tabs="headers">
@@ -1360,19 +1725,7 @@ function renderDetail(key) {
     });
   }
 
-  $detail.querySelectorAll(".detail-tab").forEach(button => {
-    button.addEventListener("click", () => selectDetailTab(button.dataset.detailTab));
-    button.addEventListener("keydown", (e) => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-      e.preventDefault();
-      const buttons = [...$detail.querySelectorAll(".detail-tab")];
-      const index = buttons.indexOf(button);
-      const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1
-        : (index + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
-      buttons[next].click();
-      buttons[next].focus();
-    });
-  });
+  bindDetailTabs();
   selectDetailTab(state.detailTab);
 
   // Bind replay buttons on sample URLs (fallback section)
@@ -1392,12 +1745,28 @@ function renderDetail(key) {
   });
 }
 
+function bindDetailTabs() {
+  $detail.querySelectorAll(".detail-tab").forEach(button => {
+    button.addEventListener("click", () => selectDetailTab(button.dataset.detailTab));
+    button.addEventListener("keydown", (e) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const buttons = [...$detail.querySelectorAll(".detail-tab")];
+      const index = buttons.indexOf(button);
+      const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1
+        : (index + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next].click();
+      buttons[next].focus();
+    });
+  });
+}
+
 /** Switch the single detail view without duplicating body or schema renderers. */
 function selectDetailTab(tab) {
   const changed = state.detailTab !== tab;
   state.detailTab = tab;
   $detail.dataset.activeTab = tab;
-  $detail.querySelector(".sens-hint").hidden = tab === "overview";
+  $detail.querySelector(".sens-hint").hidden = tab === "overview" || tab === "values";
   $detail.querySelectorAll(".detail-tab").forEach(button => {
     const active = button.dataset.detailTab === tab;
     button.setAttribute("aria-selected", String(active));
@@ -1418,9 +1787,11 @@ function selectDetailTab(tab) {
   $detail.querySelectorAll(`.resp-tab[data-view="${tab === "schema" ? "schema" : "body"}"]`).forEach(button => button.click());
   if (changed) {
     hideOverviewValues();
+    valuesView.shown = false;
     concealValues($detail);
     $detail.scrollTop = 0;
   }
+  if (tab === "values") renderValuesTab();
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -2290,12 +2661,37 @@ function concealedTextHtml(text) {
   return `<span class="concealed-text" data-value="${escText(text)}" data-mask="${HIDDEN_VALUE}" data-concealed="true">${HIDDEN_VALUE}</span>${revealButtonHtml()}`;
 }
 
-/** A marked query must not remain visible in another rendering of its full URL. */
+function hasValueRules() {
+  for (const _ in state.sensitiveRules.values) return true;
+  return false;
+}
+
+/**
+ * A URL string with the parts hidden that were marked as exact values, for display;
+ * null when it has none. `label` names the categories involved.
+ */
+function partMaskedUrl(value) {
+  if (typeof value !== "string" || !hasValueRules()) return null;
+  const tokens = urlTokens(value);
+  if (!tokens) return null;
+  const labels = new Set();
+  let first = null;
+  const masked = tokens.map(({ raw, part }) => {
+    const id = part && state.sensitiveRules.values[part.text];
+    if (!id || id === "keep") return raw;
+    first ??= id;
+    labels.add(categoryById(state.sensitiveRules, id).label);
+    return HIDDEN_VALUE;
+  }).join("");
+  return first ? { masked, id: first, label: [...labels].join(", ") } : null;
+}
+
+/** A marked query value or URL part must not remain visible in another rendering of its full URL. */
 function urlHtml(url, endpointKey, shown = url) {
   const fieldRules = fieldRulesFor(state.sensitiveRules, "query", endpointKey);
-  let sensitive = false;
-  forEachValue(urlParams(url), (_, path, key) => {
-    const rule = ruleFor(state.sensitiveRules, fieldRules, path, key);
+  let sensitive = partMaskedUrl(url) !== null;
+  forEachValue(urlParams(url), (value, path, key) => {
+    const rule = ruleFor(state.sensitiveRules, fieldRules, path, key, value);
     if (rule && rule.id !== "keep") sensitive = true;
   });
   return sensitive ? concealedTextHtml(shown) : escText(shown);
@@ -2337,14 +2733,17 @@ function refreshValueSearch(element) {
  */
 function jsonTreeHtml(value, path, key, indent, fieldRules) {
   if (value === null || typeof value !== "object") {
-    const rule = ruleFor(state.sensitiveRules, fieldRules, path, key);
+    const rule = ruleFor(state.sensitiveRules, fieldRules, path, key, value);
+    const partial = rule ? null : partMaskedUrl(value); // a URL with marked parts
     const type = value === null ? "null" : typeof value;
     const mark = rule
       ? ` data-cat="${escText(rule.id)}" data-category-label="${escText(categoryById(state.sensitiveRules, rule.id).label)}" data-scope="${rule.scope}"`
-      : "";
-    const concealed = rule && rule.id !== "keep";
+      : partial
+        ? ` data-cat="${escText(partial.id)}" data-category-label="${escText(partial.label)}" data-scope="part"`
+        : "";
+    const concealed = partial || (rule && rule.id !== "keep");
     const text = JSON.stringify(value);
-    const mask = JSON.stringify(HIDDEN_VALUE);
+    const mask = JSON.stringify(partial ? partial.masked : HIDDEN_VALUE);
     const privateAttrs = concealed
       ? ` data-value="${escText(text)}" data-mask="${escText(mask)}" data-concealed="true"` : "";
     return `<span class="jv jv-${type}" data-path="${escText(path)}" data-key="${escText(key)}"${mark}${privateAttrs}>${escText(concealed ? mask : text)}</span>${concealed ? revealButtonHtml() : ""}`;
@@ -2385,6 +2784,10 @@ function renderSensitiveRulesList(endpointKey) {
     rows += `<tr><td>every "${escText(key)}"</td><td>${label(id)} — all endpoints
       <button class="header-reveal" data-remove-key="${escText(key)}" title="Remove mark">✕</button></td></tr>`;
   }
+  for (const [text, id] of Object.entries(rules.values)) {
+    rows += `<tr><td>exact value ${concealedTextHtml(text)}</td><td>${label(id)} — everywhere
+      <button class="header-reveal" data-remove-value="${escText(text)}" title="Remove mark">✕</button></td></tr>`;
+  }
 
   return `<div class="detail-section" data-detail-tabs="payload response schema" data-marks>
     <div class="detail-section-title">Sensitive fields
@@ -2400,9 +2803,8 @@ function renderSensitiveRulesList(endpointKey) {
 }
 
 function exportSensitiveRules() {
-  const plain = JSON.parse(JSON.stringify(state.sensitiveRules));
-  downloadJson({ generator: "Jnator sensitive fields", ...plain }, `jnator-sensitive-fields-${today()}.json`);
-  showToast("Exported marks");
+  downloadJson({ generator: "Jnator sensitive fields", ...exportableRules(state.sensitiveRules) }, `jnator-sensitive-fields-${today()}.json`);
+  showToast(hasValueRules() ? "Exported marks; exact-value marks stay out of the file (they hold real values)" : "Exported marks");
 }
 
 const $sensImportFile = $("sensImportFile");
@@ -2431,6 +2833,7 @@ $sensImportFile.addEventListener("change", async () => {
 /** Refresh the detail panel after changing marks. */
 function rerenderMarkedTab() {
   if (state.selectedKey && state.endpoints.has(state.selectedKey)) renderDetail(state.selectedKey);
+  else if (!state.selectedKey) renderGlobalOverview();
 }
 
 /**
@@ -2478,8 +2881,70 @@ function categoryFromForm(form) {
 }
 
 const $sensPicker = $("sensitivePicker");
-/** @type {{ path: string, key: string, where: import("./lib/sensitive-categories.js").BodyKind, endpointKey: string }|null} */
+/** @type {{ path: string, key: string, where: import("./lib/sensitive-categories.js").BodyKind, endpointKey: string, value: *, isParams: boolean, parts: Array<{ kind: string, text: string }> }|null} */
 let _sensTarget = null;
+
+/** How often each text occurs in the captured bodies and queries, whole or as a part of a URL. */
+function countOccurrences(texts) {
+  const counts = new Map(texts.map(text => [text, 0]));
+  const wanted = [...counts.keys()];
+  for (const endpoint of state.endpoints.values()) {
+    for (const snapshot of endpoint.snapshots) {
+      for (const { body } of markableBodies(snapshot)) {
+        forEachValue(body, value => {
+          const whole = valueKey(value);
+          if (whole !== null && counts.has(whole)) counts.set(whole, counts.get(whole) + 1);
+          if (typeof value !== "string" || !wanted.some(text => value.includes(text))) return;
+          for (const part of urlParts(value)) {
+            if (counts.has(part.text) && part.text !== whole) counts.set(part.text, counts.get(part.text) + 1);
+          }
+        });
+      }
+    }
+  }
+  return counts;
+}
+
+const partBullets = (text) => "•".repeat(Math.min(8, [...text].length));
+
+function partsHtml(parts, counts) {
+  return `<div class="sens-parts">
+    <div class="sens-picker-auto">This value is a URL. Mark a part of it; the mark applies wherever that exact text appears, as a URL part or a whole value.</div>
+    <button class="sens-cat" type="button" data-parts-toggle aria-pressed="false">👁 Show parts</button>
+    <label class="sens-part"><input type="radio" name="sensPart" value="-1" checked> Whole value</label>
+    ${parts.map((part, i) => {
+      const id = state.sensitiveRules.values[part.text];
+      return `<label class="sens-part"><input type="radio" name="sensPart" value="${i}">
+        ${escText(PART_LABELS[part.kind])}
+        <span class="sens-part-text" data-text="${escText(part.text)}">${partBullets(part.text)}</span>
+        <span class="overview-source">×${counts.get(part.text)}${id ? ` · ${escText(categoryById(state.sensitiveRules, id).label)}` : ""}</span></label>`;
+    }).join("")}
+  </div>`;
+}
+
+/** Index of the URL part chosen in the picker, or -1 for the whole value. */
+function selectedPartIndex() {
+  const chosen = $sensPicker.querySelector('input[name="sensPart"]:checked');
+  return chosen ? Number(chosen.value) : -1;
+}
+
+/** Category buttons and the remove button, for the whole value or the chosen URL part. */
+function pickerChoicesHtml() {
+  const { path, key, where, endpointKey, value, isParams, parts } = _sensTarget;
+  const rules = state.sensitiveRules;
+  const part = parts[selectedPartIndex()];
+  const markerValue = part ? part.text : isParams && typeof value === "string" ? typedParamValue(value) : value;
+  const current = part ? rules.values[part.text] : ruleFor(rules, fieldRulesFor(rules, where, endpointKey), path, key, value)?.id;
+
+  let html = `<div class="sens-picker-list">`;
+  for (const c of categoriesFor(rules)) {
+    const marker = c.id === "keep" ? "real value" : typeMarker(markerValue, c.id);
+    html += `<button class="sens-cat${current === c.id ? " active" : ""}" data-cat="${c.id}">${escText(c.label)}<code>${escText(String(marker))}</code></button>`;
+  }
+  html += `</div><button class="sens-cat" data-add-category>Add category…</button>${categoryFormHtml("picker")}`;
+  if (current) html += `<button class="sens-cat sens-remove" data-remove>Remove mark</button>`;
+  return html;
+}
 
 function openSensitivePicker(span) {
   const tree = span.closest("[data-where]");
@@ -2493,30 +2958,28 @@ function openSensitivePicker(span) {
 
 function openFieldPicker({ endpointKey, path, key, where, params: isParams }, value, rect) {
   if (!state.endpoints.has(endpointKey)) return;
-  const rule = ruleFor(state.sensitiveRules, fieldRulesFor(state.sensitiveRules, where, endpointKey), path, key);
+  const rule = ruleFor(state.sensitiveRules, fieldRulesFor(state.sensitiveRules, where, endpointKey), path, key, value);
   const anonymizer = createAnonymizer();
   const automatic = isParams && typeof value === "string"
     ? anonymizer.anonymizeParamText(value, key)
     : anonymizer.anonymizeValue(value, key);
-  const markerValue = isParams && typeof value === "string" ? typedParamValue(value) : value;
+  const exact = valueKey(value);
+  const parts = (typeof value === "string" ? urlParts(value) : []).filter(part => valueKey(part.text) !== null);
+  const counts = countOccurrences([...new Set([...(exact === null ? [] : [exact]), ...parts.map(part => part.text)])]);
+  _sensTarget = { path, key, where, endpointKey, value, isParams: !!isParams, parts };
 
-  let html = `<div class="sens-picker-title">${where}: ${escText(path || "(root)")}</div>
+  $sensPicker.innerHTML = ""; // a previous picker's radio buttons must not decide the first render
+  $sensPicker.innerHTML = `<div class="sens-picker-title">${where}: ${escText(path || "(root)")}</div>
     <div class="sens-picker-auto">Without a mark: <code>${escText(JSON.stringify(automatic))}</code></div>
     <label class="sens-picker-scope"><input type="checkbox" id="sensScopeKey"
       ${rule?.scope === "key" ? "checked" : ""} ${key ? "" : "disabled"}>
       Every "${escText(key || "—")}" field on all endpoints</label>
-    <div class="sens-picker-list">`;
-  for (const c of categoriesFor(state.sensitiveRules)) {
-    const active = rule?.id === c.id ? " active" : "";
-    const marker = c.id === "keep" ? "real value" : typeMarker(markerValue, c.id);
-    html += `<button class="sens-cat${active}" data-cat="${c.id}">${escText(c.label)}<code>${escText(String(marker))}</code></button>`;
-  }
-  html += `</div><button class="sens-cat" data-add-category>Add category…</button>${categoryFormHtml("picker")}`;
-  if (rule) html += `<button class="sens-cat sens-remove" data-remove>Remove mark</button>`;
-
-  $sensPicker.innerHTML = html;
+    <label class="sens-picker-scope"><input type="checkbox" id="sensScopeValue"
+      ${rule?.scope === "value" ? "checked" : ""} ${exact === null ? "disabled" : ""}>
+      This exact value everywhere <span class="overview-source">(${exact === null ? 0 : counts.get(exact)} in captured data)</span></label>
+    ${parts.length ? partsHtml(parts, counts) : ""}
+    <div class="sens-picker-dyn">${pickerChoicesHtml()}</div>`;
   $sensPicker.classList.add("open");
-  _sensTarget = { path, key, where, endpointKey };
 
   // Below the value, kept inside the window
   const { offsetWidth: w, offsetHeight: h } = $sensPicker;
@@ -2526,6 +2989,21 @@ function openFieldPicker({ endpointKey, path, key, where, params: isParams }, va
   $sensPicker.style.top = `${top}px`;
 }
 
+$sensPicker.addEventListener("change", (e) => {
+  if (!_sensTarget) return;
+  const scopeKey = $("sensScopeKey");
+  const scopeValue = $("sensScopeValue");
+  if (e.target === scopeKey && scopeKey.checked) scopeValue.checked = false;
+  if (e.target === scopeValue && scopeValue.checked) scopeKey.checked = false;
+  if (e.target.name === "sensPart") {
+    // A URL part is always marked as an exact text, so the scope options do not apply to it
+    const part = selectedPartIndex() >= 0;
+    scopeKey.disabled = part || !_sensTarget.key;
+    scopeValue.disabled = part || valueKey(_sensTarget.value) === null;
+    $sensPicker.querySelector(".sens-picker-dyn").innerHTML = pickerChoicesHtml();
+  }
+});
+
 function closeSensitivePicker() {
   $sensPicker.classList.remove("open");
   $sensPicker.innerHTML = "";
@@ -2533,9 +3011,15 @@ function closeSensitivePicker() {
 }
 
 function applySensitiveCategory(id) {
-  const { path, key, where, endpointKey } = _sensTarget;
+  const { path, key, where, endpointKey, value, parts } = _sensTarget;
   const rules = state.sensitiveRules;
-  if ($("sensScopeKey").checked && key) {
+  const part = parts[selectedPartIndex()];
+  if (part) {
+    setValueRule(rules, part.text, id);
+  } else if ($("sensScopeValue").checked) {
+    setValueRule(rules, value, id);
+    deleteFieldRule(rules, where, endpointKey, path); // a field rule would hide the value rule here
+  } else if ($("sensScopeKey").checked && key) {
     setKeyRule(rules, key, id);
     deleteFieldRule(rules, where, endpointKey, path); // a field rule would hide the key rule here
   } else {
@@ -2554,9 +3038,19 @@ $sensPicker.addEventListener("submit", (e) => {
 
 $sensPicker.addEventListener("click", (e) => {
   if (!_sensTarget) return;
-  const { path, key, where, endpointKey } = _sensTarget;
+  const { path, key, where, endpointKey, value, parts } = _sensTarget;
   const rules = state.sensitiveRules;
 
+  const toggle = e.target.closest("[data-parts-toggle]");
+  if (toggle) {
+    const show = toggle.getAttribute("aria-pressed") !== "true";
+    toggle.setAttribute("aria-pressed", String(show));
+    toggle.textContent = show ? "🙈 Hide parts" : "👁 Show parts";
+    for (const span of $sensPicker.querySelectorAll(".sens-part-text")) {
+      span.textContent = show ? span.dataset.text : partBullets(span.dataset.text);
+    }
+    return;
+  }
   if (e.target.closest("[data-add-category]")) {
     const form = $sensPicker.querySelector("[data-category-form]");
     form.hidden = false;
@@ -2573,9 +3067,12 @@ $sensPicker.addEventListener("click", (e) => {
   }
 
   if (e.target.closest("[data-remove]")) {
-    const rule = ruleFor(rules, fieldRulesFor(rules, where, endpointKey), path, key);
-    if (rule?.scope === "field") deleteFieldRule(rules, where, endpointKey, path);
+    const part = parts[selectedPartIndex()];
+    const rule = part ? null : ruleFor(rules, fieldRulesFor(rules, where, endpointKey), path, key, value);
+    if (part) deleteValueRule(rules, part.text);
+    else if (rule?.scope === "field") deleteFieldRule(rules, where, endpointKey, path);
     else if (rule?.scope === "key") deleteKeyRule(rules, key);
+    else if (rule?.scope === "value") deleteValueRule(rules, valueKey(value));
     sensitiveRulesChanged();
   }
 });
@@ -2614,13 +3111,19 @@ $detail.addEventListener("click", (e) => {
   }
   const removeField = e.target.closest("[data-remove-field]");
   if (removeField) {
-    deleteFieldRule(state.sensitiveRules, removeField.dataset.where, state.selectedKey, removeField.dataset.removeField);
+    deleteFieldRule(state.sensitiveRules, removeField.dataset.where, removeField.dataset.endpoint ?? state.selectedKey, removeField.dataset.removeField);
     sensitiveRulesChanged();
     return;
   }
   const removeKey = e.target.closest("[data-remove-key]");
   if (removeKey) {
     deleteKeyRule(state.sensitiveRules, removeKey.dataset.removeKey);
+    sensitiveRulesChanged();
+    return;
+  }
+  const removeValue = e.target.closest("[data-remove-value]");
+  if (removeValue) {
+    deleteValueRule(state.sensitiveRules, removeValue.dataset.removeValue);
     sensitiveRulesChanged();
   }
 });

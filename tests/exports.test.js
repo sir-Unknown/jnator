@@ -14,8 +14,10 @@ import { generateSpec } from "../lib/openapi-generator.js";
 import { buildMaskedExamples, buildOriginals } from "../lib/masked-examples.js";
 import { shouldCapture } from "../lib/security-filters.js";
 import { findValueMatches } from "../lib/value-search.js";
+import { urlTokens, urlParts } from "../lib/url-parts.js";
 import {
-  emptyRules, mergeRules, setFieldRule, setKeyRule, typeMarker, addCategory, categoriesFor, categoryById
+  emptyRules, mergeRules, setFieldRule, setKeyRule, typeMarker, addCategory, categoriesFor, categoryById,
+  setValueRule, deleteValueRule, ruleFor, fieldRulesFor, exportableRules, annotateSchema
 } from "../lib/sensitive-categories.js";
 
 const API = "https://api.example.test";
@@ -179,6 +181,7 @@ test("imported marks drop unknown categories and treat any field name as data", 
     "request": { "post /a": { "__proto__": "secret" } },
     "query": {},
     "keys": { "constructor": "keep" },
+    "values": {},
     "categories": []
   }`));
   assert.equal(mergeRules(rules, { keys: { title: "text" } }), 1);
@@ -241,6 +244,125 @@ test("category definitions validate names, keep built-ins intact and support cat
   const only = emptyRules();
   assert.equal(mergeRules(only, { categories: [{ id: "custom-only", label: "Only category" }] }), 0);
   assert.ok(categoriesFor(only).some(category => category.label === "Only category"));
+});
+
+test("URLs split into markable parts that rebuild the original text", () => {
+  const url = "https://user:pa%20ss@Files.Example.test:8443/a/Jan%20Jansen//x.png?id=7&flag&t=a%3Db#section";
+  assert.equal(urlTokens(url).map(t => t.raw).join(""), url);
+  assert.deepEqual(urlParts(url).map(p => [p.kind, p.text]), [
+    ["user", "user"], ["password", "pa ss"], ["host", "Files.Example.test"], ["port", "8443"],
+    ["path", "a"], ["path", "Jan Jansen"], ["path", "x.png"],
+    ["query-name", "id"], ["query-value", "7"], ["query-name", "flag"], ["query-name", "t"], ["query-value", "a=b"],
+    ["fragment", "section"]
+  ]);
+
+  const forms = {
+    "/connect/cb?client_id=x#a=1&b=2": [["path", "connect"], ["path", "cb"], ["query-name", "client_id"], ["query-value", "x"],
+      ["fragment-name", "a"], ["fragment-value", "1"], ["fragment-name", "b"], ["fragment-value", "2"]],
+    "//cdn.example.test/p": [["host", "cdn.example.test"], ["path", "p"]],
+    "mailto:jan@sample.example?subject=Hi": [["opaque", "jan@sample.example"], ["query-name", "subject"], ["query-value", "Hi"]],
+    "http://[::1]:8080/p": [["host", "[::1]"], ["port", "8080"], ["path", "p"]],
+    "file:///etc/hosts": [["path", "etc"], ["path", "hosts"]]
+  };
+  for (const [text, expected] of Object.entries(forms)) {
+    assert.equal(urlTokens(text).map(t => t.raw).join(""), text, text);
+    assert.deepEqual(urlParts(text).map(p => [p.kind, p.text]), expected, text);
+  }
+  for (const text of ["Note: see below", "12:30", "plain", "", "/", "a b/c", "ab:cd", "javascript:alert(1)", "x".repeat(3000), null, 5]) {
+    assert.equal(urlTokens(text), null, String(text).slice(0, 20));
+  }
+});
+
+test("rule precedence: field, then exact value, then key; a kept value never unmasks a secret key", () => {
+  const rules = emptyRules();
+  setKeyRule(rules, "Name", "name");
+  assert.equal(setValueRule(rules, "Example Corp", "organization"), true);
+  assert.deepEqual(ruleFor(rules, undefined, "a.Name", "Name", "Example Corp"), { id: "organization", scope: "value" });
+  assert.equal(ruleFor(rules, undefined, "a.Name", "Name", "Someone").scope, "key");
+  setFieldRule(rules, "response", "get /x", "a.Name", "text");
+  assert.equal(ruleFor(rules, fieldRulesFor(rules, "response", "get /x"), "a.Name", "Name", "Example Corp").scope, "field");
+
+  for (const unmarkable of [null, true, "", {}, [], NaN, "x".repeat(501)]) {
+    assert.equal(setValueRule(rules, unmarkable, "name"), false, String(unmarkable).slice(0, 10));
+  }
+  assert.equal(setValueRule(rules, "x", "no-such-category"), false);
+  setValueRule(rules, 123, "id");
+  assert.equal(ruleFor(rules, undefined, "", "", "123").id, "id", "123 and \"123\" are one value");
+
+  setValueRule(rules, "admin", "keep");
+  assert.equal(ruleFor(rules, undefined, "password", "password", "admin"), null);
+  assert.equal(ruleFor(rules, undefined, "role", "role", "admin").id, "keep");
+  deleteValueRule(rules, "admin");
+  assert.equal(ruleFor(rules, undefined, "role", "role", "admin"), null);
+});
+
+test("an exact value is marked in every key, body kind and endpoint, and only when it matches fully", () => {
+  const rules = emptyRules();
+  setValueRule(rules, "Jan Jansen", "name");
+  setValueRule(rules, 4242424, "id");
+  const endpoints = capture([
+    { url: `${API}/a?owner=Jan%20Jansen&n=4242424`, response: { displayName: "Jan Jansen", other: "Jan Jansenn", list: ["Jan Jansen", "x"], id: 4242424, idText: "4242424" } },
+    { method: "post", url: `${API}/b`, request: { author: "Jan Jansen", note: "Jan Jansen wrote" }, response: { ok: true } },
+    { method: "post", url: `${API}/c`, contentType: "application/x-www-form-urlencoded", request: "who=Jan%20Jansen&n=1", response: { ok: true } }
+  ]);
+  const doc = buildMaskedExamples(endpoints, { rules });
+  const [a, b, c] = ["/a", "/b", "/c"].map(path => doc.examples.find(e => e.path === path));
+  assert.deepEqual(asJson(a.query), { owner: "<str:10:name>", n: "<int:id>" });
+  assert.deepEqual(asJson(a.responseBody), {
+    displayName: "<str:10:name>", other: "<str:11>", list: ["<str:10:name>", "<str:1>"], id: "<int:id>", idText: "<str:7:id>"
+  });
+  assert.deepEqual(asJson(b.requestBody), { author: "<str:10:name>", note: "<str:16>" });
+  assert.deepEqual(asJson(c.requestForm), { who: "<str:10:name>", n: "<int>" });
+  assert.ok(!/Jan|4242424/.test(JSON.stringify(doc)));
+  assert.equal(buildOriginals(endpoints).examples.find(e => e.path === "/a").responseBody.displayName, "Jan Jansen");
+});
+
+test("marked URL parts are replaced in URL values; other parts are masked by type and kept parts stay", () => {
+  const rules = emptyRules();
+  setValueRule(rules, "files.example.test", "organization");
+  setValueRule(rules, "Jan Jansen", "name");
+  setValueRule(rules, "token-value-1", "secret");
+  setValueRule(rules, "avatars", "keep");
+  const url = "https://files.example.test/avatars/Jan%20Jansen/photo.png?token=token-value-1&size=64#top";
+  const endpoints = capture([
+    {
+      url: `${API}/u?redirect_uri=${encodeURIComponent("https://files.example.test/a")}`,
+      response: { avatar: url, other: "https://other.example.test/x", plain: "no url", password: "https://files.example.test/x" }
+    },
+    { url: "https://files.example.test/docs/Jan%20Jansen/profile", response: { ok: true } }
+  ]);
+  const doc = buildMaskedExamples(endpoints, { rules });
+  const api = doc.examples.find(e => e.path === "/u");
+  const files = doc.examples.find(e => e.path.startsWith("/docs"));
+  assert.equal(files.path, "/docs/<str:10:name>/profile");
+  assert.deepEqual(asJson(api.responseBody), {
+    avatar: "https://<str:18:organization>/avatars/<str:10:name>/<str:9>?<str:5>=<secret>&<str:4>=<str:2>#<str:3>",
+    other: "<str:28>", plain: "<str:6>", password: "<secret>"
+  });
+  assert.equal(api.query.redirect_uri, "https://<str:18:organization>/<str:1>");
+  assert.equal(files.url, "https://<str:18:organization>/docs/<str:10:name>/profile");
+  assert.deepEqual(doc.servers, [API, "https://<str:18:organization>"]);
+  assert.ok(!/files\.example|Jansen|token-value/.test(JSON.stringify(doc).replace(/avatars/g, "")));
+});
+
+test("exact-value marks are never exported or imported, and drop matching inferred enums", () => {
+  const rules = emptyRules();
+  setValueRule(rules, "Jan Jansen", "name");
+  setKeyRule(rules, "email", "email");
+  assert.deepEqual(asJson(exportableRules(rules)).keys, { email: "email" });
+  assert.ok(!("values" in exportableRules(rules)));
+  assert.ok(!JSON.stringify(exportableRules(rules)).includes("Jan"));
+
+  const fresh = emptyRules();
+  assert.equal(mergeRules(fresh, { values: { "Jan Jansen": "name" }, keys: { email: "email" } }), 1);
+  assert.deepEqual(Object.keys(fresh.values), []);
+
+  const schema = { type: "string", enum: ["PARENT", "CHILD"] };
+  setValueRule(rules, "PARENT", "text");
+  assert.deepEqual(annotateSchema(schema, rules, undefined).enum, ["CHILD"]);
+  setValueRule(rules, "CHILD", "text");
+  assert.ok(!("enum" in annotateSchema(schema, rules, undefined)));
+  assert.deepEqual(schema.enum, ["PARENT", "CHILD"], "input schema is not changed");
 });
 
 test("anti-forgery tokens are secrets, PKCE code_challenge is not, and random state never becomes an enum", () => {
