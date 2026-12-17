@@ -113,10 +113,10 @@ test("masked examples replace values by type markers and keep null and empty str
   assert.equal(userExample.url, `${API}/api/users/<int>`);
   assert.deepEqual(asJson(userExample.query), { q: "<str:10>" });
   assert.deepEqual(asJson(userExample.responseBody), {
-    id: "<int>", displayName: "<str:10>", email: "<str:18>", password: "<secret>",
+    id: "<int>", displayName: "<str:10>", email: "<email>", password: "<secret>",
     ratio: "<float>", active: "<bool>", avatar: null, nickname: "",
     roles: [{ type: "<int>", organization: { id: "<int>", name: "<str:12>" } }],
-    attendance: { "<str:10>": "<str:7>" }
+    attendance: { "<date>": "<str:7>" }
   });
 
   const token = doc.examples.find(f => f.path === "/oauth/token");
@@ -352,7 +352,7 @@ test("absolute URLs keep their structure readable: static parts stay, data is ma
   const endpoints = capture([{ url: `${API}/u`, response: { avatar: url, path: "/just/a/path", mail: "mailto:jan@sample.example", text: "see https://cdn.example.test/x now", empty: "https://" } }]);
   const body = options => buildMaskedExamples(endpoints, { linkIds: false, ...options }).examples[0].responseBody;
   assert.deepEqual(asJson(body({ rules })), {
-    avatar: "https://<str:4>:<secret>@cdn.example.test:8443/files/<uuid>/photo.png?size=<int>&sig=<str:16>&flag&email=<str:18:email>&access_token=<secret>#<str:4>",
+    avatar: "https://<str:4>:<secret>@cdn.example.test:8443/files/<uuid>/photo.png?size=<int>&sig=<str:16>&flag&email=<email>&access_token=<secret>#<str:4>",
     path: "<str:12>", mail: "<str:25>", text: "<str:34>", empty: "https://"
   });
   assert.equal(body({ urlStructure: false }).avatar, `<str:${url.length}>`);
@@ -489,8 +489,8 @@ test("value search finds a value in responses, forms and queries, and its matche
   const text = JSON.stringify(doc);
   assert.ok(!text.includes("sample.example"));
   const login = doc.examples.find(f => f.path === "/login");
-  assert.equal(login.query.hint, "<str:18:email>");
-  assert.equal(login.requestForm.user, "<str:18:email>");
+  assert.equal(login.query.hint, "<email>");
+  assert.equal(login.requestForm.user, "<email>");
 });
 
 test("compact arrays remove repeated structures and retain late and nested variants", () => {
@@ -539,8 +539,41 @@ test("compact arrays mask the representative with categories and keep rules and 
   const endpoints = capture([{ url: `${API}/list`, response: [first, second, third] }]);
   const result = buildMaskedExamples(endpoints, { rules, compactArrays: true }).examples[0].responseBody;
   assert.deepEqual(asJson(result), [
-    JSON.parse('{"__proto__":"<str:2>","status":"OPEN","email":"<str:8:email>"}')
+    JSON.parse('{"__proto__":"<str:2>","status":"OPEN","email":"<email>"}')
   ]);
+});
+
+test("standard string formats get their own marker; lookalikes and free text stay <str:N>", () => {
+  const formats = {
+    "jan@sample.example": "<email>", "first.last+tag@sub.sample.example": "<email>",
+    "192.168.1.255": "<ipv4>", "0.0.0.0": "<ipv4>",
+    "2001:db8::ff00:42:8329": "<ipv6>", "::1": "<ipv6>", "fe80::1%eth0": "<ipv6>", "::ffff:192.0.2.128": "<ipv6>",
+    "1:2:3:4:5:6:7:8": "<ipv6>",
+    "2026-05-01": "<date>", "2026-05-01T10:15:30Z": "<datetime>", "2026-05-01T10:15:30.123+02:00": "<datetime>",
+    "2026-05-01 10:15": "<datetime>", "2026-05-01T23:59:60Z": "<datetime>",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl": "<jwt>", "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.": "<jwt>",
+    "SGVsbG8gd29ybGQsIHRoaXMgaXMgYmFzZTY0": "<base64:36>", "QUJDREVGR0hJSktMTU5PUA==": "<base64:24>",
+    "dGhpcyBpcyBhIGxvbmdlciBiYXNlNjR1cmwgdmFsdWU_": "<base64url:44>"
+  };
+  for (const [text, marker] of Object.entries(formats)) assert.equal(typeMarker(text), marker, text);
+
+  const lookalikes = [
+    "mailto:jan@sample.example", "jan@sample", "@sample.example", "a b@sample.example",
+    "256.1.1.1", "1.2.3", "01.2.3.4", "12:30", "10:00:00", "aa:bb:cc:dd:ee:ff", ":::", "1::2::3", "1:2:3:4:5:6:7:8:9", "g::1",
+    "2026-13-01", "2026-02-32", "2026-05-01T24:00:00Z", "2026-05-01T10:15:30+25:00", "20260501",
+    "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0", "abc.def.ghi",
+    "thisisalongplainword", "foo/bar/baz/quxs", "d41d8cd98f00b204e9800998ecf8427e", "SGVsbG8gd29ybGQ", "plain text with spaces", "short=="
+  ];
+  for (const text of lookalikes) assert.equal(typeMarker(text), `<str:${[...text].length}>`, text);
+
+  // A category that only repeats the format is left out; others follow; links come before the category
+  assert.equal(typeMarker("jan@sample.example", "email"), "<email>");
+  assert.equal(typeMarker("jan@sample.example", "name"), "<email:name>");
+  assert.equal(typeMarker("2026-05-01", "date"), "<date>");
+  assert.equal(typeMarker("2026-05-01", "birthdate"), "<date:birthdate>");
+  assert.equal(typeMarker("192.168.1.1", "address", 3), "<ipv4#3:address>");
+  assert.equal(typeMarker("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl", "secret"), "<secret>");
+  assert.equal(typeMarker("jan@sample.example", "keep"), "jan@sample.example");
 });
 
 test("UUIDs get a <uuid> marker, with the category appended; other 36-character text stays <str:36>", () => {

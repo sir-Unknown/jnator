@@ -118,7 +118,7 @@ test("overview updates when a response arrives and handles empty and primitive r
   pending.responseBody = JSON.stringify({ email_address: "private@example.test", displayName: "", unrelated: 5 });
   assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules).potential.map(row => row.path), ["email_address", "displayName"]);
   setFieldRule(rules, "response", endpointKey, "email_address", "email");
-  assert.equal(summarizePrivacy(endpoint, endpointKey, rules).filtered[0].marker, "<str:20:email>");
+  assert.equal(summarizePrivacy(endpoint, endpointKey, rules).filtered[0].marker, "<email>");
   const primitive = { snapshots: [snapshot("private")] };
   setFieldRule(rules, "response", endpointKey, "", "text");
   assert.equal(summarizePrivacy(primitive, endpointKey, rules).filtered[0].marker, "<str:7:text>");

@@ -79,11 +79,18 @@ All exports of the visible endpoints are in the **↓ Export** menu at the top r
 | --- | --- |
 | text of N characters | `<str:N>` |
 | UUID (`8-4-4-4-12` hex digits) | `<uuid>`, or `<uuid#1>` when linked |
+| e-mail address (RFC 5322) | `<email>` |
+| date, date and time (RFC 3339 / ISO 8601) | `<date>`, `<datetime>` |
+| IPv4, IPv6 address (RFC 791 / RFC 4291) | `<ipv4>`, `<ipv6>` |
+| JSON Web Token (RFC 7519) | `<jwt>` |
+| Base64, Base64url (RFC 4648) | `<base64:N>`, `<base64url:N>` |
 | integer | `<int>` |
 | decimal number | `<float>` |
 | boolean | `<bool>` |
 | `null`, `""` | unchanged, like Home Assistant's redaction |
 | sensitive key (`password`, `token`, …) | `<secret>` |
+
+**Standard formats.** Text in a standard notation gets a marker that names the format instead of its length, so fixtures keep the shape: `jan@sample.example` becomes `<email>`, `2026-05-01T10:15:30Z` becomes `<datetime>`, `192.168.1.1` becomes `<ipv4>`. The formats reveal nothing about the value; the length of an e-mail address, date or address is dropped. Detection is strict on notation and a guess from shape alone: `mailto:` links, `256.1.1.1`, `2026-13-01` and a JWT without its signature part stay `<str:N>`. Base64 needs at least 16 characters, correct padding rules and either `=` padding or a mix of digits, lower and upper case (Base64url: 20 characters, a `-` or `_`, and the same mix), so plain words and hex hashes are not taken for it. It carries its length, as free text does. A category that only repeats the format is left out (`<email>` for an Email address mark), any other follows it (`<email:name>`, `<date:birthdate>`), and a link number comes first (`<ipv4#3:address>`). JWTs under fields such as `token` are still `<secret>`.
 
 **Linking equal ids.** Identifiers get a number after the type, per distinct value within one masked file: `<uuid#1>`, `<int#2>`, `<str:8#3>`. The same id therefore shows as the same marker wherever it occurs (response bodies, request bodies, forms, query strings, the example `url` and URLs inside values), so records can be mapped to each other without revealing the id. Linked are UUIDs (any case), values of identifier fields (`id`, `userId`, `user_id`, `userID`, `uuid`, `guid`; not words that merely end in "id", such as `valid`), values marked with the **Identifier** category, and dynamic id or UUID path segments. `5` and `"5"` are the same id; a category follows the number (`<int#2:id>`). Everything else, such as ages, counts and names, stays unlinked. Numbers are handed out in file order, are only valid within that file, and cannot be turned back into the id. Linking shows which values are equal (and how often ids repeat), so switch **Link equal ids** off in **↓ Export** if even that is too much.
 
@@ -139,8 +146,8 @@ Click a value in the endpoint details (request body, query parameters or respons
 | Email address | `<str:17:email>` |
 | Phone number | `<str:11:phone>` |
 | Address / location | `<str:14:address>` |
-| Date of birth | `<str:10:birthdate>` |
-| Date / time | `<str:25:date>` |
+| Date of birth | `<date:birthdate>` for a date, else `<str:10:birthdate>` |
+| Date / time | `<datetime>` or `<date>` |
 | Identifier | `<int:id>` |
 | Organization | `<str:12:organization>` |
 | Free text (title, message) | `<str:240:text>` |
