@@ -68,6 +68,23 @@ test("marked values report how they are marked", () => {
   assert.equal(values.find(v => v.text === "7")?.ruled ?? 0, 0);
 });
 
+test("a group knows the real field name a name mark can use; URL parts and unnamed values have none", () => {
+  const rules = emptyRules();
+  const withParts = collectValues(endpoints(), rules, { splitUrls: true }).values;
+  assert.equal(withParts.find(v => v.text === "jan@sample.example").nameKind, "field");
+  assert.equal(withParts.find(v => v.text === "files.example.test").nameKind, "url-part");
+  const jan = withParts.find(v => v.text === "Jan Jansen");
+  assert.equal(jan.nameKind, "field", "a real field name wins over the URL part the same text also is");
+  assert.equal(jan.name, "name");
+
+  const byField = groupValues(withParts, "field");
+  assert.equal(byField.find(g => g.label === "email").key, "email");
+  assert.equal(byField.find(g => g.label === "URL host").key, null);
+  assert.deepEqual(byField.filter(g => g.key === null).map(g => g.label).every(label => label.startsWith("URL ") || label === "(no field name)"), true);
+  assert.ok(groupValues(withParts, "type").every(g => g.key === null));
+  assert.equal(groupValues(withParts, "none")[0].key, null);
+});
+
 test("values are classified by shape and grouped by field name, type or not at all", () => {
   const kinds = { "a@b.example": "email address", "6f9619ff-8b86-d011-b42d-00c04fc964ff": "UUID", "2026-05-01": "date", "2026-05-01T10:00:00Z": "date",
     "12": "number", "1.5": "number", "https://x.example/p": "URL", "/api/v1": "URL", "Jan": "text", "": "text" };

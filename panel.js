@@ -938,10 +938,20 @@ function renderValuesList() {
 
   let rows = "";
   groupValues(visible, view.group).forEach((group, g) => {
+    // Alternating groups get a light background, and a blank line follows each group
+    const band = g % 2 ? " values-band" : "";
     if (group.label) {
       const all = group.values.every(v => view.selected.has(v.text));
-      rows += `<tr class="values-group"><td colspan="6"><label><input type="checkbox" data-values-group="${g}"${all ? " checked" : ""}>
-        ${escText(group.label)} <span class="overview-source">${group.values.length}</span></label></td></tr>`;
+      const current = group.key ? rules.keys[group.key] : undefined;
+      const groupMark = group.key
+        ? `<span class="values-group-mark"><select class="values-row-category" data-values-group-category="${g}"
+            title="Mark every &quot;${escAttr(group.key)}&quot; field on all endpoints" aria-label="Kind of data for every ${escAttr(group.key)} field">
+            <option value=""${current ? "" : " selected"} disabled>Mark all “${escText(group.key)}” as…</option>${categoriesFor(rules).map(c =>
+              `<option value="${c.id}"${c.id === current ? " selected" : ""}>${escText(c.label)}</option>`).join("")}</select>${current
+            ? ` <button class="header-reveal" data-values-group-remove="${g}" title="Remove the mark for every ${escAttr(group.key)} field">✕</button>` : ""}</span>`
+        : "";
+      rows += `<tr class="values-group${band}"><td colspan="6"><div class="values-group-head"><label><input type="checkbox" data-values-group="${g}"${all ? " checked" : ""}>
+        ${escText(group.label)} <span class="overview-source">${group.values.length}</span></label>${groupMark}</div></td></tr>`;
     }
     for (const v of group.values) {
       const i = index.get(v);
@@ -954,12 +964,13 @@ function renderValuesList() {
       const marked = `${status ? `<span class="overview-source">${status}</span> ` : ""}<select class="values-row-category" data-values-row-category="${i}"
         aria-label="Kind of data for this value">${rowOptions(v.exact)}</select>${v.exact
           ? ` <button class="header-reveal" data-values-remove="${i}" title="Remove mark">✕</button>` : ""}`;
-      rows += `<tr>
+      rows += `<tr class="${band.trim()}">
         <td><input type="checkbox" data-values-row="${i}"${view.selected.has(v.text) ? " checked" : ""} aria-label="Select value"></td>
         <td class="values-text">${shownText}</td><td>${escText(v.type)}</td><td>×${v.count}</td>
         <td class="overview-source">${v.fields.map(escText).join(", ")}${v.moreFields ? ` +${v.moreFields}` : ""}</td>
         <td>${marked}</td></tr>`;
     }
+    if (group.label) rows += `<tr class="values-spacer" aria-hidden="true"><td colspan="6"></td></tr>`;
   });
 
   const occurrences = matching.reduce((sum, v) => sum + v.count, 0);
@@ -1035,6 +1046,13 @@ $detail.addEventListener("click", (e) => {
     form.hidden = false;
     form.elements.categoryName.focus();
   } else {
+    const groupRemove = e.target.closest("[data-values-group-remove]");
+    if (groupRemove) {
+      const group = groupValues(valuesView.visible, valuesView.group)[Number(groupRemove.dataset.valuesGroupRemove)];
+      deleteKeyRule(state.sensitiveRules, group.key);
+      keepScroll(sensitiveRulesChanged);
+      return;
+    }
     const remove = e.target.closest("[data-values-remove]");
     if (!remove) return;
     deleteValueRule(state.sensitiveRules, valuesView.visible[Number(remove.dataset.valuesRemove)].text);
@@ -1045,7 +1063,12 @@ $detail.addEventListener("click", (e) => {
 $detail.addEventListener("change", (e) => {
   if (!e.target.closest("#valuesTab")) return;
   const target = e.target;
-  if (target.matches("[data-values-row-category]")) {
+  if (target.matches("[data-values-group-category]")) {
+    const group = groupValues(valuesView.visible, valuesView.group)[Number(target.dataset.valuesGroupCategory)];
+    setKeyRule(state.sensitiveRules, group.key, target.value);
+    keepScroll(sensitiveRulesChanged);
+    showToast(`Marked every “${group.key}” field on all endpoints as ${categoryById(state.sensitiveRules, target.value).label}`);
+  } else if (target.matches("[data-values-row-category]")) {
     const value = valuesView.visible[Number(target.dataset.valuesRowCategory)];
     setValueRule(state.sensitiveRules, value.text, target.value);
     keepScroll(sensitiveRulesChanged);

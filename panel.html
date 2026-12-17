@@ -246,12 +246,17 @@
     .overview-fields th { position: sticky; top: 0; background: var(--bg-primary); }
     .overview-note { color: var(--text-muted); font-size: 11px; line-height: 1.5; margin: 6px 0 14px; }
     .values-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 10px; color: var(--text-secondary); font-size: 11px; }
-    .values-controls select, .values-controls input[type="search"], .param-table select {
-      padding: 3px 6px; font-size: 11px; background: var(--bg-input);
+    .values-controls select, .values-controls input[type="search"], .param-table select, .values-row-category {
+      color-scheme: dark; padding: 3px 6px; font-size: 11px; background: var(--bg-input);
       color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px;
     }
     .values-controls input[type="search"] { min-width: 160px; }
     .values-group td { background: var(--bg-primary); font-weight: 600; }
+    .values-group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .values-group-mark { font-weight: 400; }
+    .values-group-mark .values-row-category { max-width: 280px; }
+    .values-table tr.values-band td { background: rgba(108, 180, 238, 0.07); }
+    .values-table tr.values-spacer td { height: 14px; padding: 0; border: 0; background: transparent; }
     .values-table td.values-text { font-family: var(--mono); overflow-wrap: anywhere; max-width: 340px; }
     .values-row-category { max-width: 150px; }
     .overview-source { color: var(--text-muted); font-size: 10px; }
