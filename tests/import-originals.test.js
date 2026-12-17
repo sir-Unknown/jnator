@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { importProblem, harEntriesFromOriginals, ORIGINALS_GENERATOR } from "../lib/import-originals.js";
+import { importKind, importProblem, harEntriesFromOriginals, ORIGINALS_GENERATOR } from "../lib/import-originals.js";
+import {
+  emptyRules, mergeRules, setFieldRule, setKeyRule, setValueRule, addCategory, exportableRules, hasExportableRules
+} from "../lib/sensitive-categories.js";
 import { buildOriginals, buildMaskedExamples, parseRequestBody } from "../lib/masked-examples.js";
 import { normalizePath, extractBaseUrl } from "../lib/normalizer.js";
 
@@ -49,11 +52,57 @@ test("an original export is accepted; masked, marks and unknown files are refuse
   assert.equal(doc.generator, ORIGINALS_GENERATOR);
   assert.equal(importProblem(doc), null);
   assert.match(importProblem(buildMaskedExamples(original())), /masked export.*original\.json/);
-  assert.match(importProblem({ generator: "Jnator sensitive fields", keys: {} }), /Import marks/);
+  assert.match(importProblem({ generator: "Jnator sensitive fields", keys: {} }), /\*\.original\.json or a marks file/);
   for (const bad of [null, [], "text", 5, {}, { generator: ORIGINALS_GENERATOR }, { generator: ORIGINALS_GENERATOR, examples: {} }]) {
     assert.ok(importProblem(bad), JSON.stringify(bad));
   }
   assert.match(importProblem({ generator: ORIGINALS_GENERATOR, examples: new Array(20001).fill({}) }), /Too many/);
+});
+
+test("files are told apart by the generator Jnator writes, so the toolbar can route them", () => {
+  assert.equal(importKind(buildOriginals(original())), "originals");
+  assert.equal(importKind({ generator: "Jnator sensitive fields", keys: {} }), "marks");
+  for (const other of [buildMaskedExamples(original()), { openapi: "3.0.3" }, { keys: {} }, null, [], "x", 5]) {
+    assert.equal(importKind(other), "other", JSON.stringify(other)?.slice(0, 40));
+  }
+});
+
+test("a marks file round-trips field marks, name marks and custom categories, and never holds exact values", () => {
+  const rules = emptyRules();
+  const custom = addCategory(rules, "Internal code");
+  setFieldRule(rules, "response", "get /users/{id}", "displayName", "name");
+  setFieldRule(rules, "request", "post /posts", "tags[].label", custom.id);
+  setFieldRule(rules, "query", "get /users/{id}", "q", "keep");
+  setKeyRule(rules, "email", "email");
+  setValueRule(rules, "Jan Jansen", "name");
+  assert.ok(hasExportableRules(rules));
+
+  const file = JSON.parse(JSON.stringify({ generator: "Jnator sensitive fields", ...exportableRules(rules) }));
+  assert.equal(importKind(file), "marks");
+  assert.ok(!JSON.stringify(file).includes("Jan Jansen") && !("values" in file));
+
+  const fresh = emptyRules();
+  assert.equal(mergeRules(fresh, file), 4);
+  const { values: _kept, ...shareable } = JSON.parse(JSON.stringify(rules));
+  assert.deepEqual(JSON.parse(JSON.stringify(fresh)), { ...shareable, values: {} });
+  // importing again replaces the same marks and adds nothing new
+  assert.equal(mergeRules(fresh, file), 4);
+  assert.equal(fresh.categories.length, 1);
+});
+
+test("hasExportableRules is false for nothing and for exact values alone, true for any shareable mark or category", () => {
+  const rules = emptyRules();
+  assert.equal(hasExportableRules(rules), false);
+  setValueRule(rules, "Jan Jansen", "name");
+  assert.equal(hasExportableRules(rules), false, "exact values are real data and are never exported");
+  addCategory(rules, "Mine");
+  assert.equal(hasExportableRules(rules), true, "a custom category alone is worth saving");
+  const keys = emptyRules();
+  setKeyRule(keys, "email", "email");
+  assert.equal(hasExportableRules(keys), true);
+  const fields = emptyRules();
+  setFieldRule(fields, "request", "post /a", "x", "secret");
+  assert.equal(hasExportableRules(fields), true);
 });
 
 test("importing an original export restores the same originals and masked examples", () => {

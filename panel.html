@@ -618,7 +618,7 @@
     </div>
     <button class="btn" id="btnPause" title="Pause/resume capture">⏸ Pause</button>
     <button class="btn btn-danger" id="btnClear" title="Clear all captured data">✕ Clear</button>
-    <button class="btn" id="btnImport" title="Add the requests of an earlier export: choose a *.original.json file (Save Original Responses)">↑ Import</button>
+    <button class="btn" id="btnImport" title="Import an earlier export: a *.original.json file (Save Original Responses) adds its requests, a marks file (Save Marks) adds its marks">↑ Import</button>
     <div class="menu-wrap" id="exportMenuWrap">
       <button class="btn btn-primary" id="btnExportMenu" aria-haspopup="menu" aria-expanded="false">↓ Export ▾</button>
       <div class="menu" id="exportMenu" role="menu">
@@ -633,6 +633,10 @@
         <button class="menu-item" id="btnExportOriginals" role="menuitem"
           title="The captured requests and responses as they are, for your own reference (*.original.json). Contains real data, including passwords, tokens and cookies: do not share.">
           Save Original Responses <span class="menu-hint menu-warn">requests + responses, real data, do not share</span>
+        </button>
+        <button class="menu-item" id="btnExportMarks" role="menuitem"
+          title="Your marks (which fields and field names are sensitive, and your own categories) as JSON, to reuse in a later session with Import. Holds no values; exact-value marks stay out because they are real data.">
+          Save Marks <span class="menu-hint">fields, names and categories, no values</span>
         </button>
         <div class="menu-sep"></div>
         <label class="menu-item" title="Only masked JSON bodies: keep the first example of each distinct set of keys and types, regardless of values. Originals stay complete.">

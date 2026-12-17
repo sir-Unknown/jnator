@@ -19,11 +19,11 @@ import { urlTokens, urlParts, isAbsoluteUrl, PART_LABELS } from "./lib/url-parts
 import { summarizePrivacy, overviewValues } from "./lib/privacy-overview.js";
 import { collectValues, groupValues } from "./lib/value-inventory.js";
 import { summarizeAll } from "./lib/global-overview.js";
-import { importProblem, harEntriesFromOriginals } from "./lib/import-originals.js";
+import { importKind, importProblem, harEntriesFromOriginals } from "./lib/import-originals.js";
 import {
   BODY_KINDS, categoriesFor, categoryById, addCategory, childPath, itemPath, emptyRules, mergeRules, ruleFor,
   fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker, annotateSchema,
-  valueKey, setValueRule, deleteValueRule, exportableRules
+  valueKey, setValueRule, deleteValueRule, exportableRules, hasExportableRules
 } from "./lib/sensitive-categories.js";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -2170,6 +2170,10 @@ $("importFile").addEventListener("change", async (e) => {
     showToast("Not a JSON file");
     return;
   }
+  if (importKind(doc) === "marks") {
+    importMarks(doc);
+    return;
+  }
   const problem = importProblem(doc);
   if (problem) {
     showToast(problem);
@@ -2387,6 +2391,7 @@ function exportSelection(exportFn) {
 $("btnExport").addEventListener("click", () => exportVisible(exportApiDescription));
 $("btnExportMasked").addEventListener("click", () => exportVisible(exportMaskedExamples));
 $("btnExportOriginals").addEventListener("click", () => exportVisible(exportOriginals));
+$("btnExportMarks").addEventListener("click", exportSensitiveRules);
 $("btnExportSelApi").addEventListener("click", () => exportSelection(exportApiDescription));
 $("btnExportSelMasked").addEventListener("click", () => exportSelection(exportMaskedExamples));
 $("btnExportSelOriginals").addEventListener("click", () => exportSelection(exportOriginals));
@@ -2925,6 +2930,10 @@ function renderSensitiveRulesList(endpointKey) {
 }
 
 function exportSensitiveRules() {
+  if (!hasExportableRules(state.sensitiveRules)) {
+    showToast(hasValueRules() ? "Only exact-value marks exist; they hold real values and are not exported" : "No marks to export yet");
+    return;
+  }
   downloadJson({ generator: "Jnator sensitive fields", ...exportableRules(state.sensitiveRules) }, `jnator-sensitive-fields-${today()}.json`);
   showToast(hasValueRules() ? "Exported marks; exact-value marks stay out of the file (they hold real values)" : "Exported marks");
 }
@@ -2941,6 +2950,11 @@ $sensImportFile.addEventListener("change", async () => {
     showToast("Not a JSON file");
     return;
   }
+  importMarks(data);
+});
+
+/** Add the marks and categories of a parsed marks file; a mark replaces the same mark that exists. */
+function importMarks(data) {
   const before = state.sensitiveRules.categories.length;
   const count = mergeRules(state.sensitiveRules, data);
   const added = state.sensitiveRules.categories.length - before;
@@ -2950,7 +2964,7 @@ $sensImportFile.addEventListener("change", async () => {
   }
   sensitiveRulesChanged();
   showToast(`Imported ${count} mark${count === 1 ? "" : "s"}${added ? ` and ${added} categor${added === 1 ? "y" : "ies"}` : ""}`);
-});
+}
 
 /** Refresh the detail panel after changing marks. */
 function rerenderMarkedTab() {
