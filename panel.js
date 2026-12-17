@@ -15,7 +15,7 @@ import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
 import { buildMaskedExamples, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/masked-examples.js";
 import { urlParams, typedParamValue } from "./lib/form-params.js";
 import { findValueMatches, forEachValue, MIN_VALUE_QUERY } from "./lib/value-search.js";
-import { summarizePrivacy } from "./lib/privacy-overview.js";
+import { summarizePrivacy, overviewValues } from "./lib/privacy-overview.js";
 import {
   BODY_KINDS, categoriesFor, categoryById, addCategory, childPath, itemPath, emptyRules, mergeRules, ruleFor,
   fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker, annotateSchema
@@ -799,19 +799,31 @@ function renderEndpointList() {
 // ═══════════════════════════════════════════════════════════════════
 
 let overviewFields = [];
+const overviewValueStates = new Map();
 
 function renderOverview(ep, endpointKey) {
+  overviewValueStates.clear();
   const review = summarizePrivacy(ep, endpointKey, state.sensitiveRules);
   overviewFields = review.filtered.concat(review.potential);
   const latest = ep.snapshots[ep.snapshots.length - 1];
   const table = (rows, offset) => rows.length ? `<div class="overview-fields"><table class="param-table">
-    <tr><th>Field</th><th>Category</th><th>Example marker</th><th></th></tr>
+    <tr><th>Field</th><th>Category</th><th>Value</th><th></th></tr>
     ${rows.map((row, i) => `<tr>
       <td><span class="overview-source">${row.where}</span> ${escText(row.path || "(root)")}
         ${row.count > 1 ? `<span class="overview-source">×${row.count}</span>` : ""}</td>
       <td>${escText(categoryById(state.sensitiveRules, row.categoryId).label)}
         ${row.source === "automatic" ? `<span class="overview-source">automatic</span>` : ""}</td>
-      <td><code>${escText(row.marker === "" ? '""' : String(row.marker))}</code></td>
+      <td><code>${escText(row.marker === "" ? '""' : String(row.marker))}</code>
+        <button class="header-reveal" data-overview-reveal="${offset + i}" aria-expanded="false" aria-controls="overviewValue_${offset + i}" aria-label="Show captured value" title="Show captured value">👁</button>
+        <div class="overview-value" id="overviewValue_${offset + i}" hidden>
+          <pre></pre>
+          <div class="overview-pagination"${row.count === 1 ? " hidden" : ""}>
+            <button class="btn btn-sm" data-overview-page="-1" data-overview-index="${offset + i}" aria-label="Previous captured value">←</button>
+            <span class="overview-source" aria-live="polite"></span>
+            <button class="btn btn-sm" data-overview-page="1" data-overview-index="${offset + i}" aria-label="Next captured value">→</button>
+          </div>
+        </div>
+      </td>
       <td><button class="btn btn-sm" data-overview-field="${offset + i}">${!row.editable ? "View" : row.source === "suggested" ? "Mark…" : "Edit…"}</button></td>
     </tr>`).join("")}</table></div>` : `<p class="overview-note">None found in the captured samples.</p>`;
   return `<div class="detail-section" data-detail-tabs="overview">
@@ -831,8 +843,48 @@ function renderOverview(ep, endpointKey) {
     <div class="detail-section-title">Potentially sensitive keys (${review.potential.length})</div>
     <p class="overview-note">Key-name hints only. Choose Mark… to review a category; no automatic changes.</p>
     ${table(review.potential, review.filtered.length)}
-    <p class="overview-note">Example markers only; repeated fields are grouped by path. Original exports remain unredacted.</p>
+    <p class="overview-note">Use 👁 to check a captured value; ← / → browse repeated fields. Values hide again on tab changes. Original exports remain unredacted.</p>
   </div>`;
+}
+
+function hideOverviewValue(index) {
+  const panel = $(`overviewValue_${index}`);
+  panel.hidden = true;
+  panel.querySelector("pre").textContent = "";
+  const button = $detail.querySelector(`[data-overview-reveal="${index}"]`);
+  button.textContent = "👁";
+  button.setAttribute("aria-expanded", "false");
+  button.title = "Show captured value";
+  button.setAttribute("aria-label", button.title);
+  overviewValueStates.delete(index);
+}
+
+function showOverviewValue(index, position) {
+  const field = overviewFields[index];
+  let cursor = overviewValueStates.get(index);
+  if (!cursor || position < cursor.position) {
+    cursor = { iterator: overviewValues(state.endpoints.get(field.endpointKey), field), position: -1 };
+    overviewValueStates.set(index, cursor);
+  }
+  while (cursor.position < position) {
+    cursor.value = cursor.iterator.next().value;
+    cursor.position++;
+  }
+  const panel = $(`overviewValue_${index}`);
+  panel.querySelector("pre").textContent = JSON.stringify(cursor.value, null, 2);
+  panel.querySelector(".overview-source").textContent = `${position + 1} / ${field.count}`;
+  panel.querySelector('[data-overview-page="-1"]').disabled = position === 0;
+  panel.querySelector('[data-overview-page="1"]').disabled = position === field.count - 1;
+  panel.hidden = false;
+  const button = $detail.querySelector(`[data-overview-reveal="${index}"]`);
+  button.textContent = "🙈";
+  button.setAttribute("aria-expanded", "true");
+  button.title = "Hide captured value";
+  button.setAttribute("aria-label", button.title);
+}
+
+function hideOverviewValues() {
+  for (const index of overviewValueStates.keys()) hideOverviewValue(index);
 }
 
 function renderDetail(key) {
@@ -1365,6 +1417,7 @@ function selectDetailTab(tab) {
   // Schema reuses the same panels and Copy/Search controls as Body | Schema.
   $detail.querySelectorAll(`.resp-tab[data-view="${tab === "schema" ? "schema" : "body"}"]`).forEach(button => button.click());
   if (changed) {
+    hideOverviewValues();
     concealValues($detail);
     $detail.scrollTop = 0;
   }
@@ -1720,6 +1773,7 @@ $("btnClear").addEventListener("click", () => {
   state.selectedKey = null;
   state.detailTab = "overview";
   overviewFields = [];
+  overviewValueStates.clear();
   state.hiddenServers.clear();
   state.logExpanded = false;
   state.logExpandedRows.clear();
@@ -2527,6 +2581,19 @@ $sensPicker.addEventListener("click", (e) => {
 });
 
 $detail.addEventListener("click", (e) => {
+  const overviewReveal = e.target.closest("[data-overview-reveal]");
+  if (overviewReveal) {
+    const index = Number(overviewReveal.dataset.overviewReveal);
+    if (overviewValueStates.has(index)) hideOverviewValue(index);
+    else showOverviewValue(index, 0);
+    return;
+  }
+  const overviewPage = e.target.closest("[data-overview-page]");
+  if (overviewPage) {
+    const index = Number(overviewPage.dataset.overviewIndex);
+    showOverviewValue(index, overviewValueStates.get(index).position + Number(overviewPage.dataset.overviewPage));
+    return;
+  }
   const reveal = e.target.closest("[data-reveal-header]");
   if (reveal) {
     const cell = reveal.closest("td");

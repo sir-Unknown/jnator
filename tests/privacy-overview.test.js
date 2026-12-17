@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { summarizePrivacy } from "../lib/privacy-overview.js";
+import { summarizePrivacy, overviewValues } from "../lib/privacy-overview.js";
 import { emptyRules, setFieldRule, setKeyRule, addCategory } from "../lib/sensitive-categories.js";
 
 const endpointKey = "get /records";
@@ -43,6 +43,55 @@ test("overview includes form and nested query fields and uses parameter type mar
   assert.ok(report.potential.some(row => row.where === "query" && row.path === "ReturnUrl.query.email" && row.categoryId === "email"));
   assert.ok(report.filtered.some(row => row.where === "query" && row.path === "ReturnUrl.query.accountId" && row.marker === "<int:id>"));
   assert.ok(report.filtered.some(row => row.where === "request" && row.path === "password" && row.source === "automatic"));
+});
+
+test("URL keys are not suggestions, while deliberate URL marks and nested query secrets remain", () => {
+  const rules = emptyRules();
+  const endpoint = { snapshots: [snapshot({
+    url: "https://example.test", baseUri: "/api", nextLink: "/next", href: "/record"
+  })] };
+  assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules), { filtered: [], potential: [] });
+  setFieldRule(rules, "response", endpointKey, "url", "url");
+  assert.equal(summarizePrivacy(endpoint, endpointKey, rules).filtered[0].categoryId, "url");
+  endpoint.snapshots.push({
+    ...endpoint.snapshots[0],
+    url: "https://api.example.test/records?ReturnUrl=" + encodeURIComponent("/callback?token=private&email=user@example.test")
+  });
+  const report = summarizePrivacy(endpoint, endpointKey, rules);
+  assert.ok(report.filtered.some(row => row.path === "ReturnUrl.query.token" && row.categoryId === "secret"));
+  assert.ok(report.potential.some(row => row.path === "ReturnUrl.query.email"));
+  assert.ok(!report.potential.some(row => row.path.endsWith(".url")));
+});
+
+test("overview value inspection browses grouped occurrences without changing samples or rules", () => {
+  const rules = emptyRules();
+  const endpoint = { snapshots: [
+    snapshot({ people: [{ name: "First" }, { name: "" }, { name: null }], auth: { token: "secret" } }),
+    snapshot({ people: [{ name: "Last" }] })
+  ] };
+  const report = summarizePrivacy(endpoint, endpointKey, rules);
+  const names = report.potential.find(row => row.path === "people[].name");
+  assert.equal(names.count, 4);
+  assert.deepEqual([...overviewValues(endpoint, names)], ["First", "", null, "Last"]);
+  const secret = report.filtered.find(row => row.path === "auth");
+  assert.deepEqual([...overviewValues(endpoint, secret)], [{ token: "secret" }]);
+  assert.equal(secret.sample, null, "the summary itself must not hold the secret object");
+  assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules), report);
+});
+
+test("overview value inspection handles form, query, primitive and dynamic-key paths", () => {
+  const endpoint = { snapshots: [{
+    url: "https://api.example.test/records?email=one@example.test&email=two@example.test",
+    headers: [{ name: "Content-Type", value: "application/x-www-form-urlencoded" }],
+    body: "phone=1&phone=2", responseBody: JSON.stringify({ "2026-01-01": { name: "First" }, "2026-01-02": { name: "Second" } })
+  }] };
+  const report = summarizePrivacy(endpoint, endpointKey, emptyRules());
+  const names = report.potential.find(row => row.path === "*.name");
+  assert.deepEqual([...overviewValues(endpoint, names)], ["First", "Second"]);
+  assert.deepEqual([...overviewValues(endpoint, { where: "request", path: "phone[]" })], ["1", "2"]);
+  assert.deepEqual([...overviewValues(endpoint, { where: "query", path: "email[]" })], ["one@example.test", "two@example.test"]);
+  const primitive = { snapshots: [snapshot(0), snapshot(false), snapshot(null), snapshot("")] };
+  assert.deepEqual([...overviewValues(primitive, { where: "response", path: "" })], [0, false, null, ""]);
 });
 
 test("overview updates when a response arrives and handles empty and primitive responses", () => {
