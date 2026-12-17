@@ -442,8 +442,8 @@
     .export-warning-title { font-weight: 700; margin-bottom: 4px; }
 
     /* ─── Response search ──────────────────────────────────── */
-    .resp-search-input:focus, .insp-search-input:focus { border-color: var(--accent); }
-    .resp-search-input::placeholder, .insp-search-input::placeholder { color: var(--text-muted); opacity: 0.6; }
+    .resp-search-input:focus { border-color: var(--accent); }
+    .resp-search-input::placeholder { color: var(--text-muted); opacity: 0.6; }
     .search-nav-btn {
       background: none; border: 1px solid var(--border); color: var(--text-muted);
       cursor: pointer; font-size: 11px; padding: 2px 6px; border-radius: 3px;
@@ -457,83 +457,19 @@
     mark.search-hit { background: #fadb14; color: #000; border-radius: 1px; padding: 0 1px; }
     mark.search-hit.current { background: #fa8c16; outline: 2px solid #fa8c16; }
 
-    /* ─── Inspector (in the right pane) ────────────────────── */
-    /* Right pane: endpoint details, covered by the inspector while it is open */
+    /* ─── Endpoint details ────────────────────────────────── */
     .right-pane { position: relative; flex: 1; display: flex; min-width: 0; }
-    .inspector-overlay { display: none; position: absolute; inset: 0; z-index: 5; }
-    .inspector-overlay.open { display: flex; }
-    .inspector {
-      flex: 1; min-width: 0; background: var(--bg-primary);
-      display: flex; flex-direction: column; overflow: hidden;
-    }
-    .inspector-titlebar {
-      display: flex; align-items: center; gap: 10px; padding: 10px 16px;
-      background: var(--bg-secondary); border-bottom: 1px solid var(--border);
-      flex-shrink: 0;
-    }
-    .inspector-url {
-      font-family: var(--mono); font-size: 12px; color: var(--text-secondary);
-      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 600px;
-    }
-    .inspector-tabs {
-      display: flex; gap: 0; border-bottom: 1px solid var(--border);
-      background: var(--bg-secondary); flex-shrink: 0;
-    }
-    .inspector-tab {
-      padding: 8px 18px; font-size: 12px; color: var(--text-muted); cursor: pointer;
-      border: none; background: none; border-bottom: 2px solid transparent;
-      transition: all 0.15s; font-weight: 500;
-    }
-    .inspector-tab:hover { color: var(--text-primary); }
-    .inspector-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
-    .inspector-content {
-      flex: 1; overflow-y: auto; padding: 16px; min-height: 0;
-    }
-    .insp-section { margin-bottom: 16px; }
-    .insp-section-title {
-      font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;
-      color: var(--text-muted); margin-bottom: 6px; padding-bottom: 4px;
-      border-bottom: 1px solid var(--border); cursor: pointer; user-select: none;
-    }
-    .insp-section-title:hover { color: var(--text-primary); }
-    .insp-header-table {
-      width: 100%; font-size: 11px; font-family: var(--mono); border-collapse: collapse;
-    }
-    .insp-header-table td {
-      padding: 3px 8px; border-bottom: 1px solid rgba(42,53,85,0.3); vertical-align: top;
-    }
-    .insp-header-table td:first-child {
-      color: var(--accent); width: 240px; white-space: nowrap; font-weight: 500;
-    }
-    .insp-header-table td:last-child {
-      color: var(--text-secondary); word-break: break-all;
-    }
-    .insp-pre {
-      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
-      padding: 12px 14px; font-family: var(--mono); font-size: 11px; line-height: 1.6;
-      color: var(--text-secondary); overflow-x: auto; white-space: pre-wrap; word-break: break-word;
-    }
-    .insp-search-bar {
-      display: flex; gap: 6px; align-items: center; margin-bottom: 8px;
-    }
-    .insp-search-input {
-      flex: 1; padding: 5px 10px; font-size: 11px; font-family: var(--mono);
-      background: var(--bg-secondary); border: 1px solid var(--border);
-      border-radius: var(--radius); color: var(--text-primary); outline: none;
-    }
-    .insp-search-input::placeholder { color: var(--text-muted); opacity: 0.6; }
-    .insp-search-count { font-size: 10px; color: var(--text-muted); font-family: var(--mono); min-width: 50px; }
-    .insp-general-table td:first-child { color: var(--text-muted); }
-    .insp-general-table td:last-child { color: var(--text-primary); }
-    .insp-reveal-btn {
+    .detail-url { margin: 8px 0; font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
+    .param-table td { overflow-wrap: anywhere; }
+    .header-reveal {
       background: none; border: 1px solid var(--border); border-radius: 3px;
       color: var(--text-muted); cursor: pointer; font-size: 10px; padding: 1px 5px;
-      margin-left: 6px; vertical-align: middle; transition: all 0.15s;
+      margin-left: 6px; vertical-align: middle;
     }
-    .insp-reveal-btn:hover { color: var(--accent); border-color: var(--accent); }
-    .insp-masked { opacity: 0.6; }
+    .header-reveal:hover { color: var(--accent); border-color: var(--accent); }
+    .header-masked { opacity: 0.6; }
 
-    /* Sensitive field marking (inspector response) */
+    /* Sensitive field marking */
     .sens-hint { font-size: 11px; color: var(--accent); margin-bottom: 6px; }
     .sens-hint code { font-family: var(--mono); color: var(--text-secondary); }
     .json-tree .jk { color: #6cb4ee; }
@@ -704,26 +640,6 @@
           <span style="font-size:11px">Select an endpoint to see details</span>
         </div>
       </div>
-      <!-- Inspector: fills the right pane while open -->
-      <div class="inspector-overlay" id="inspectorOverlay">
-        <div class="inspector">
-          <div class="inspector-titlebar">
-            <span class="method-badge" id="inspMethod" style="font-size:12px"></span>
-            <span class="inspector-url" id="inspUrl"></span>
-            <span class="response-status" id="inspStatus" style="margin:0"></span>
-            <span style="flex:1"></span>
-            <button class="btn btn-send btn-sm" id="inspEditResend" title="Open in Edit & Resend">✎ Edit &amp; Resend</button>
-            <button class="composer-close" id="inspClose" title="Close the inspector, back to the details (Esc)">&times;</button>
-          </div>
-          <div class="inspector-tabs" id="inspTabs">
-            <button class="inspector-tab active" data-tab="headers">Headers</button>
-            <button class="inspector-tab" data-tab="payload">Payload</button>
-            <button class="inspector-tab" data-tab="response">Response</button>
-            <button class="inspector-tab" data-tab="schema">Schema</button>
-          </div>
-          <div class="inspector-content" id="inspContent"></div>
-        </div>
-      </div>
     </div>
   </div>
 
@@ -807,7 +723,7 @@
   <!-- Global flag picker (floating, not clipped by scroll containers) -->
   <div class="flag-picker-global" id="globalFlagPicker"></div>
 
-  <!-- Sensitive field category picker (floating, above the inspector) -->
+  <!-- Sensitive field category picker -->
   <div class="sens-picker" id="sensitivePicker"></div>
   <input type="file" id="sensImportFile" accept="application/json,.json" hidden>
 

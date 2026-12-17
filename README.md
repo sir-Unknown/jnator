@@ -27,7 +27,7 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 - Endpoint grouping by server
 - Method and text filtering
 - Color flags for endpoint triage
-- Request/response inspector in the right pane: **🔍 Inspect** opens it in place of the details, × or Esc goes back, and selecting another endpoint keeps it open on the same tab
+- One detail view in the right pane: select an endpoint to see its URL, headers, parameters, request body, responses, schemas, request log and sensitive field marks
 - Response body search
 - Copy button for request/response bodies and schemas
 - Resizable, collapsible endpoint list: drag the divider (or focus it and use ←/→), click its button or double-click it to collapse
@@ -109,7 +109,7 @@ Pages (HTML) keep their content type, the body becomes `<str:N>`. A redirect rec
 
 ### Marking Sensitive Fields
 
-Click a value to give it a category: in the endpoint details (request body, query parameters, responses) or in the inspector's **Response** and **Payload** tabs. The category is appended to the marker, so you can see what the value was: `<str:10:name>`, `<int:id>`. When an endpoint returned several status codes, click a status chip above the response to see and mark the latest response with that status.
+Click a value in the endpoint details (request body, query parameters or responses) to give it a category. The category is appended to the marker, so you can see what the value was: `<str:10:name>`, `<int:id>`. When an endpoint returned several status codes, each status has its own response body and schema.
 
 | Category | Example marker |
 | --- | --- |
@@ -131,7 +131,7 @@ A mark applies to that field path in that endpoint's response, request body or q
 
 **Mark by searching.** Type a value in the search bar, for example an email address. Besides URLs and paths, the search looks in the captured response bodies, request bodies and query params, and lists every endpoint with a matching value. A bar below the search shows how many fields match; **Mark as sensitive…** opens a list of those fields with their value, where you pick the kind of data (preselected when all matches are, say, email addresses), untick fields you want to leave alone, and mark the rest at once. Searching needs at least 3 characters.
 
-Marks are listed in the inspector under the body. They stay until DevTools closes (**Clear** keeps them) and are never saved by Jnator. To reuse them, **↓ Export marks** downloads all marks as `jnator-sensitive-fields-<date>.json`; **↑ Import marks** adds the marks from such a file, replacing marks for the same field. The file holds endpoint paths, field names and categories, no values.
+Marks are listed under **Sensitive fields** in the endpoint details. They stay until DevTools closes (**Clear** keeps them) and are never saved by Jnator. To reuse them, **↓ Export marks** downloads all marks as `jnator-sensitive-fields-<date>.json`; **↑ Import marks** adds the marks from such a file, replacing marks for the same field. The file holds endpoint paths, field names and categories, no values.
 
 ## Screenshots
 
@@ -213,7 +213,7 @@ Jnator is local-first, but it is not a data-loss-prevention product. The extensi
 ### What Appears In The UI
 
 - The panel can show raw request and response payloads for inspection
-- Sensitive request headers are masked by default in the inspector, with a reveal toggle
+- Headers from the latest request are in a collapsible **Headers** section. Sensitive request and response headers are masked by default, with a reveal toggle
 - Captured snapshots are kept in memory in the DevTools panel state during the session
 
 Important: because the UI is an inspection surface, sensitive values may still be visible there if the underlying traffic contains them. Treat the panel as sensitive debugging output.

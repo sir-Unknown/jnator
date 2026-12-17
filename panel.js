@@ -742,8 +742,6 @@ function renderEndpointList() {
       state.selectedKey = el.dataset.key;
       renderEndpointList();
       renderDetail(el.dataset.key);
-      // An open inspector follows the selection, on the same tab
-      if (isInspectorOpen()) openInspector(el.dataset.key, _inspTab);
     });
   });
 
@@ -782,12 +780,14 @@ function renderDetail(key) {
 
   let html = "";
 
-  // Header with Edit & Resend + Inspect buttons
+  closeSensitivePicker();
+  const latestSnap = ep.snapshots[ep.snapshots.length - 1];
+
+  // Header with Edit & Resend
   html += `<div class="detail-header">
     <span class="method-badge ${ep.method}" style="font-size:13px">${ep.method.toUpperCase()}</span>
     <span class="detail-path">${escHtml(ep.path)}</span>
-    <button class="btn btn-sm" id="btnInspect" title="Deep inspection view" style="margin-left:auto;font-size:11px">🔍 Inspect</button>
-    <button class="btn btn-send btn-sm" id="btnEditResend" title="Edit and resend this request">✎ Edit &amp; Resend</button>
+    <button class="btn btn-send btn-sm" id="btnEditResend" title="Edit and resend this request" style="margin-left:auto">✎ Edit &amp; Resend</button>
   </div>
   <div class="sens-hint">🏷 Click a value in the query parameters, request body or responses to mark it as sensitive and pick its kind.</div>`;
 
@@ -796,7 +796,13 @@ function renderDetail(key) {
     <div class="detail-section-title">Server</div>
     <code style="color:var(--info)">${escHtml(ep.baseUrl)}</code>
     <span style="color:var(--text-muted); margin-left:8px">(${ep.hitCount} requests observed)</span>
+    ${latestSnap ? `<div class="detail-url">${escHtml(latestSnap.url)}</div>
+      <span class="response-status s${String(latestSnap.responseStatus)[0]}xx">${escHtml(String(latestSnap.responseStatus))}</span>
+      <span style="color:var(--text-muted)">${latestSnap.timestamp ? escHtml(new Date(latestSnap.timestamp).toLocaleString()) : ""}
+      ${latestSnap.responseSize != null ? ` · ${formatBytes(latestSnap.responseSize)}` : ""}</span>` : ""}
   </div>`;
+
+  html += renderHeaders(latestSnap);
 
   // Auth
   if (ep.authScheme) {
@@ -981,7 +987,9 @@ function renderDetail(key) {
     html += `</div></div>`;
   }
 
+  html += renderSensitiveRulesList(key);
   $detail.innerHTML = html;
+  bindUniversalSearch($detail, "headersSearch", () => $("headersContent"));
 
   // ── Populate response body panels (latest snapshot for each status) ──
   for (const status of Object.keys(ep.responses)) {
@@ -1233,12 +1241,6 @@ function renderDetail(key) {
         });
       }
     });
-  }
-
-  // Bind Inspect button — opens deep inspection overlay
-  const btnInspect = $detail.querySelector("#btnInspect");
-  if (btnInspect) {
-    btnInspect.addEventListener("click", () => openInspector(key));
   }
 
   // Bind replay buttons on sample URLs (fallback section)
@@ -1618,7 +1620,7 @@ $("btnClear").addEventListener("click", () => {
   state.activeFlagFilter.clear();
   $selectBar.classList.remove("visible");
   $("btnSelectExport").textContent = "☐ Select endpoints";
-  closeInspector();
+  closeSensitivePicker();
   updateStats();
   renderEndpointList();
   renderHiddenServersBar();
@@ -2066,282 +2068,35 @@ function syntaxHighlight(obj) {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// Inspector (Deep Inspection Overlay)
+// Captured headers
 // ═══════════════════════════════════════════════════════════════════
 
-const $inspOverlay = $("inspectorOverlay");
-const $inspContent = $("inspContent");
-let _inspKey = null;
-let _inspTab = "headers";
-let _inspSearchText = "";
-/** Status code whose latest response the Response tab shows; null = latest snapshot */
-let _inspRespStatus = null;
-
-const isInspectorOpen = () => $inspOverlay.classList.contains("open");
-
-/**
- * Show the inspector for an endpoint in the right pane, on `tab` when that
- * tab applies to the endpoint, else on Headers.
- */
-function openInspector(endpointKey, tab = "headers") {
-  const ep = state.endpoints.get(endpointKey);
-  if (!ep) return;
-
-  closeSensitivePicker();
-  _inspKey = endpointKey;
-  _inspSearchText = "";
-  _inspRespStatus = null;
-
-  // Title bar
-  const latestSnap = ep.snapshots.length > 0 ? ep.snapshots[ep.snapshots.length - 1] : null;
-  const fullUrl = latestSnap?.url || (ep.baseUrl + ep.path);
-  const status = latestSnap?.responseStatus || Object.keys(ep.responses)[0] || "—";
-  const statusCls = status !== "—" ? `s${String(status)[0]}xx` : "";
-
-  $("inspMethod").textContent = ep.method.toUpperCase();
-  $("inspMethod").className = `method-badge ${ep.method}`;
-  $("inspMethod").style.fontSize = "12px";
-  $("inspUrl").textContent = fullUrl;
-  $("inspUrl").title = fullUrl;
-  $("inspStatus").textContent = status;
-  $("inspStatus").className = `response-status ${statusCls}`;
-  $("inspStatus").style.margin = "0";
-
-  // Show/hide Payload tab based on method
-  const payloadTab = $("inspTabs").querySelector('[data-tab="payload"]');
-  const hasQuery = latestSnap && Object.keys(urlParams(latestSnap.url)).length > 0;
-  const hasPayload = Boolean(latestSnap?.body || hasQuery || ["post", "put", "patch"].includes(ep.method));
-  payloadTab.style.display = hasPayload ? "" : "none";
-  if (tab === "payload" && !hasPayload) tab = "headers";
-
-  $("inspTabs").querySelectorAll(".inspector-tab").forEach(t => {
-    t.classList.toggle("active", t.dataset.tab === tab);
-  });
-
-  renderInspectorTab(tab);
-  $inspOverlay.classList.add("open");
-}
-
-function closeInspector() {
-  closeSensitivePicker();
-  $inspOverlay.classList.remove("open");
-  _inspKey = null;
-}
-
-function renderInspectorTab(tab) {
-  _inspTab = tab;
-  const ep = state.endpoints.get(_inspKey);
-  if (!ep) return;
-
-  const latestSnap = ep.snapshots.length > 0 ? ep.snapshots[ep.snapshots.length - 1] : null;
-  let html = "";
-
-  switch (tab) {
-    case "headers":
-      html = renderInspHeaders(ep, latestSnap);
-      break;
-    case "payload":
-      html = renderInspPayload(ep, latestSnap);
-      break;
-    case "response":
-      html = renderInspResponse(ep, latestSnap);
-      break;
-    case "schema":
-      html = renderInspSchema(ep);
-      break;
-  }
-
-  $inspContent.innerHTML = html;
-
-  // Bind reveal toggle buttons for sensitive headers
-  $inspContent.querySelectorAll(".insp-reveal-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const idx = btn.dataset.idx;
-      const masked = document.getElementById(`inspHdrMasked_${idx}`);
-      const real = document.getElementById(`inspHdrReal_${idx}`);
-      if (!masked || !real) return;
-
-      const isHidden = real.style.display === "none";
-      masked.style.display = isHidden ? "none" : "";
-      real.style.display = isHidden ? "" : "none";
-      btn.textContent = isHidden ? "🙈" : "👁";
-      btn.title = isHidden ? "Hide value" : "Reveal value";
-    });
-  });
-
-  // Bind search for each tab
-  switch (tab) {
-    case "response":
-      bindInspSearch();
-      break;
-    case "headers":
-      bindUniversalSearch($inspContent, "inspHeadersSearch", () => $("inspHeadersContent"));
-      break;
-    case "payload":
-      bindUniversalSearch($inspContent, "inspPayloadSearch", () => $("inspPayloadContent"));
-      break;
-    case "schema":
-      bindUniversalSearch($inspContent, "inspSchemaSearch", () => $("inspSchemaContent"));
-      break;
-  }
-}
-
-function renderInspHeaders(ep, snap) {
-  let html = "";
-  html += searchBarHtml("inspHeadersSearch", "Search in headers...", true);
-  html += `<div id="inspHeadersContent">`;
-
-  const fullUrl = snap?.url || (ep.baseUrl + ep.path);
-  const status = snap?.responseStatus || "—";
-
-  // General
-  html += `<div class="insp-section">
-    <div class="insp-section-title">▾ General</div>
-    <table class="insp-header-table insp-general-table">
-      <tr><td>Request URL</td><td>${escHtml(fullUrl)}</td></tr>
-      <tr><td>Request Method</td><td>${ep.method.toUpperCase()}</td></tr>
-      <tr><td>Status Code</td><td>${status}</td></tr>
-      <tr><td>Server</td><td>${escHtml(ep.baseUrl)}</td></tr>
-      <tr><td>Requests Observed</td><td>${ep.hitCount}</td></tr>
-      ${snap?.timestamp ? `<tr><td>Last Seen</td><td>${new Date(snap.timestamp).toLocaleString()}</td></tr>` : ""}
-      ${snap?.responseSize ? `<tr><td>Response Size</td><td>${formatBytes(snap.responseSize)}</td></tr>` : ""}
-    </table>
-  </div>`;
-
-  // Request Headers
-  if (snap?.headers?.length > 0) {
-    html += `<div class="insp-section">
-      <div class="insp-section-title">▾ Request Headers (${snap.headers.length})</div>
-      <table class="insp-header-table">`;
-    for (let hi = 0; hi < snap.headers.length; hi++) {
-      const h = snap.headers[hi];
-      const isSensitive = SENSITIVE_HEADER_NAMES.has(h.name.toLowerCase());
-      if (isSensitive) {
-        html += `<tr>
-          <td>${escHtml(h.name)}</td>
-          <td>
-            <span class="insp-masked" id="inspHdrMasked_${hi}">${escHtml(maskValue(h.value))}</span>
-            <span style="display:none" id="inspHdrReal_${hi}">${escHtml(h.value)}</span>
-            <button class="insp-reveal-btn" data-idx="${hi}" title="Reveal value">👁</button>
-          </td>
-        </tr>`;
-      } else {
-        html += `<tr><td>${escHtml(h.name)}</td><td>${escHtml(h.value)}</td></tr>`;
-      }
-    }
-    html += `</table></div>`;
-  }
-
-  // Response Headers
-  if (snap?.responseHeaders?.length > 0) {
-    html += `<div class="insp-section">
-      <div class="insp-section-title">▾ Response Headers (${snap.responseHeaders.length})</div>
-      <table class="insp-header-table">`;
-    for (const h of snap.responseHeaders) {
-      html += `<tr><td>${escHtml(h.name)}</td><td>${escHtml(h.value)}</td></tr>`;
-    }
-    html += `</table></div>`;
-  }
-
-  if (!snap) {
-    html += `<div class="insp-section"><span style="color:var(--text-muted)">No request snapshots captured yet.</span></div>`;
-  }
-
-  html += `</div>`;
-  return html;
-}
-
-function renderInspPayload(ep, snap) {
-  let html = "";
-  html += searchBarHtml("inspPayloadSearch", "Search in payload...", true);
-  html += `<div id="inspPayloadContent">`;
-
-  if (snap?.body) {
-    const request = parseRequestBody(snap);
-    const parsed = "json" in request ? request.json : request.form;
-    if (parsed !== undefined) {
-      html += `<div class="insp-section">
-        <div class="insp-section-title">Request Body${request.form ? " (form fields)" : ""}</div>
-        ${SENS_HINT}
-        <pre class="insp-pre json-tree" ${treeAttrs("request", _inspKey, Boolean(request.form))}>${jsonTreeHtml(parsed, "", "", 0, fieldRulesFor(state.sensitiveRules, "request", _inspKey))}</pre>
-      </div>`;
-    } else {
-      html += `<div class="insp-section">
-        <div class="insp-section-title">Request Body</div>
-        <pre class="insp-pre">${escHtml(snap.body)}</pre>
-      </div>`;
-    }
-  } else {
-    html += `<div class="insp-section"><span style="color:var(--text-muted)">No request body captured for this endpoint.</span></div>`;
-  }
-
-  // Query params of the latest request; URLs inside values (ReturnUrl) are expanded
-  const query = snap ? urlParams(snap.url) : {};
-  if (Object.keys(query).length > 0) {
-    html += `<div class="insp-section">
-      <div class="insp-section-title">Query Parameters</div>
-      ${SENS_HINT}
-      <pre class="insp-pre json-tree" ${treeAttrs("query", _inspKey, true)}>${jsonTreeHtml(query, "", "", 0, fieldRulesFor(state.sensitiveRules, "query", _inspKey))}</pre>
-    </div>`;
-  }
-
-  html += `</div>`;
-  html += renderSensitiveRulesList();
-  return html;
-}
-
-function renderInspResponse(ep, snap) {
-  let html = "";
-
-  // Search bar
-  html += `<div class="insp-search-bar">
-    <input type="text" class="insp-search-input" id="inspSearchInput" placeholder="Search in response body..." spellcheck="false" value="${escAttr(_inspSearchText)}">
-    <button class="search-nav-btn" id="inspSearchPrev" title="Previous (Shift+Enter)">▲</button>
-    <button class="search-nav-btn" id="inspSearchNext" title="Next (Enter)">▼</button>
-    <span class="insp-search-count" id="inspSearchCount"></span>
-  </div>`;
-
-  // One chip per observed status code; a chip shows the latest response with that status
-  const statusCodes = Object.keys(ep.responses).sort();
-  const shownStatus = _inspRespStatus ?? (snap ? String(snap.responseStatus) : statusCodes[0]);
-
-  if (statusCodes.length > 1) {
-    html += `<div style="margin-bottom:8px">`;
-    for (const status of statusCodes) {
-      const cls = `s${status[0]}xx${status === shownStatus ? " resp-chip-active" : ""}`;
-      html += `<span class="response-status ${cls}" style="cursor:pointer;font-size:10px" data-resp-status="${status}" title="Show the latest ${status} response">${status}</span> `;
-    }
-    html += `</div>`;
-  }
-
-  const respSnap = [...ep.snapshots].reverse().find(s => String(s.responseStatus) === shownStatus);
-
-  if (respSnap?.responseBody) {
-    let parsed;
-    try { parsed = JSON.parse(respSnap.responseBody); } catch { parsed = undefined; }
-
-    if (parsed === undefined) {
-      html += `<pre class="insp-pre" id="inspRespBody">${escHtml(respSnap.responseBody)}</pre>`;
-    } else {
-      html += SENS_HINT;
-      html += `<pre class="insp-pre json-tree" id="inspRespBody" ${treeAttrs("response", _inspKey)}>${jsonTreeHtml(parsed, "", "", 0, fieldRulesFor(state.sensitiveRules, "response", _inspKey))}</pre>`;
-    }
-  } else if (respSnap) {
-    html += `<pre class="insp-pre" id="inspRespBody"><span style="color:var(--text-muted)">Response body not yet captured (will appear on next request)</span></pre>`;
-  } else {
-    html += `<pre class="insp-pre" id="inspRespBody"><span style="color:var(--text-muted)">No ${escHtml(shownStatus ?? "")} response kept (only the last 20 requests per endpoint are kept)</span></pre>`;
-  }
-
-  html += renderSensitiveRulesList();
-  return html;
+function renderHeaders(snap) {
+  if (!snap) return "";
+  const groups = [
+    ["Request Headers", snap.headers || []],
+    ["Response Headers", snap.responseHeaders || []]
+  ];
+  return `<details class="detail-section">
+    <summary class="detail-section-title">Headers (latest request)</summary>
+    ${searchBarHtml("headersSearch", "Search in headers...", true)}
+    <div id="headersContent">${groups.map(([label, headers]) => `
+      <div class="detail-section-title">${label} (${headers.length})</div>
+      <table class="param-table">${headers.map(h => {
+        const sensitive = SENSITIVE_HEADER_NAMES.has(h.name.toLowerCase());
+        return `<tr><td>${escHtml(h.name)}</td><td>${sensitive
+          ? `<span class="header-masked">${escHtml(maskValue(h.value))}</span>
+             <span class="header-real" hidden>${escHtml(h.value)}</span>
+             <button class="header-reveal" data-reveal-header aria-pressed="false" title="Reveal value">👁</button>`
+          : escHtml(h.value)}</td></tr>`;
+      }).join("")}</table>`).join("")}</div>
+  </details>`;
 }
 
 // ─── Sensitive field marking ─────────────────────────────────────
 
 const ESC_CHARS = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escText = (s) => String(s).replace(/[&<>"']/g, c => ESC_CHARS[c]);
-
-const SENS_HINT = `<div class="sens-hint">Click a value to give it a category. Masked examples replace every value by its type (<code>&lt;str:8&gt;</code>, <code>&lt;int&gt;</code>); a category is appended (<code>&lt;str:8:name&gt;</code>), OpenAPI gets <code>x-sensitive</code>.</div>`;
 
 /**
  * JSON as HTML laid out like JSON.stringify(value, null, 2), with every
@@ -2377,31 +2132,31 @@ function jsonTreeHtml(value, path, key, indent, fieldRules) {
 }
 
 /** Marks of this endpoint (request and response) and all key marks, with export/import. */
-function renderSensitiveRulesList() {
+function renderSensitiveRulesList(endpointKey) {
   const rules = state.sensitiveRules;
   const label = (id) => escText(CATEGORY_BY_ID.get(id).label);
   let rows = "";
 
   for (const where of BODY_KINDS) {
-    for (const [path, id] of Object.entries(fieldRulesFor(rules, where, _inspKey) || {})) {
+    for (const [path, id] of Object.entries(fieldRulesFor(rules, where, endpointKey) || {})) {
       rows += `<tr><td>${where}: ${escText(path || "(root)")}</td><td>${label(id)} — this endpoint
-        <button class="insp-reveal-btn" data-remove-field="${escText(path)}" data-where="${where}" title="Remove mark">✕</button></td></tr>`;
+        <button class="header-reveal" data-remove-field="${escText(path)}" data-where="${where}" title="Remove mark">✕</button></td></tr>`;
     }
   }
   for (const [key, id] of Object.entries(rules.keys)) {
     rows += `<tr><td>every "${escText(key)}"</td><td>${label(id)} — all endpoints
-      <button class="insp-reveal-btn" data-remove-key="${escText(key)}" title="Remove mark">✕</button></td></tr>`;
+      <button class="header-reveal" data-remove-key="${escText(key)}" title="Remove mark">✕</button></td></tr>`;
   }
 
-  return `<div class="insp-section" style="margin-top:12px">
-    <div class="insp-section-title">Sensitive fields
+  return `<div class="detail-section">
+    <div class="detail-section-title">Sensitive fields
       <span class="sens-actions">
         <button class="btn btn-sm" data-sens-action="export" title="Download all marks as JSON">↓ Export marks</button>
         <button class="btn btn-sm" data-sens-action="import" title="Add marks from a JSON file">↑ Import marks</button>
       </span>
     </div>
     ${rows
-      ? `<table class="insp-header-table">${rows}</table>`
+      ? `<table class="param-table">${rows}</table>`
       : `<span style="color:var(--text-muted)">No marks for this endpoint yet.</span>`}
   </div>`;
 }
@@ -2433,9 +2188,8 @@ $sensImportFile.addEventListener("change", async () => {
   showToast(`Imported ${count} mark${count === 1 ? "" : "s"}`);
 });
 
-/** Re-render the views that show marks: the open inspector tab and the detail panel. */
+/** Refresh the detail panel after changing marks. */
 function rerenderMarkedTab() {
-  if (_inspKey && (_inspTab === "response" || _inspTab === "payload")) renderInspectorTab(_inspTab);
   if (state.selectedKey && state.endpoints.has(state.selectedKey)) renderDetail(state.selectedKey);
 }
 
@@ -2543,11 +2297,16 @@ $sensPicker.addEventListener("click", (e) => {
   }
 });
 
-$inspContent.addEventListener("click", (e) => {
-  const statusChip = e.target.closest("[data-resp-status]");
-  if (statusChip) {
-    _inspRespStatus = statusChip.dataset.respStatus;
-    renderInspectorTab("response");
+$detail.addEventListener("click", (e) => {
+  const reveal = e.target.closest("[data-reveal-header]");
+  if (reveal) {
+    const cell = reveal.closest("td");
+    const real = cell.querySelector(".header-real");
+    real.hidden = !real.hidden;
+    cell.querySelector(".header-masked").hidden = !real.hidden;
+    reveal.textContent = real.hidden ? "👁" : "🙈";
+    reveal.title = real.hidden ? "Reveal value" : "Hide value";
+    reveal.setAttribute("aria-pressed", String(!real.hidden));
     return;
   }
   const action = e.target.closest("[data-sens-action]");
@@ -2558,7 +2317,7 @@ $inspContent.addEventListener("click", (e) => {
   }
   const removeField = e.target.closest("[data-remove-field]");
   if (removeField) {
-    deleteFieldRule(state.sensitiveRules, removeField.dataset.where, _inspKey, removeField.dataset.removeField);
+    deleteFieldRule(state.sensitiveRules, removeField.dataset.where, state.selectedKey, removeField.dataset.removeField);
     sensitiveRulesChanged();
     return;
   }
@@ -2569,7 +2328,7 @@ $inspContent.addEventListener("click", (e) => {
   }
 });
 
-// Value clicks in any markable tree (detail panel and inspector) open the picker;
+// Value clicks in any markable tree open the picker;
 // other clicks outside the picker close it.
 document.addEventListener("click", (e) => {
   const valueSpan = e.target.closest(".json-tree .jv");
@@ -2580,154 +2339,17 @@ document.addEventListener("click", (e) => {
   if (_sensTarget && !e.target.closest("#sensitivePicker")) closeSensitivePicker();
 });
 
-function renderInspSchema(ep) {
-  let html = "";
-  html += searchBarHtml("inspSchemaSearch", "Search in schemas...");
-  html += `<div id="inspSchemaContent">`;
-
-  // Request body schema
-  if (ep.requestSchema && Object.keys(ep.requestSchema).length > 0) {
-    html += `<div class="insp-section">
-      <div class="insp-section-title">▾ Request Body Schema</div>
-      <div class="insp-pre">${syntaxHighlight(ep.requestSchema)}</div>
-    </div>`;
-  }
-
-  // Response schemas per status code
-  const statusCodes = Object.keys(ep.responses).sort();
-  for (const status of statusCodes) {
-    const resp = ep.responses[status];
-    const cls = `s${status[0]}xx`;
-    if (resp.schema && Object.keys(resp.schema).length > 0) {
-      html += `<div class="insp-section">
-        <div class="insp-section-title">▾ Response Schema — <span class="response-status ${cls}" style="font-size:10px;margin:0">${status}</span> (×${resp.count})</div>
-        <div class="insp-pre">${syntaxHighlight(resp.schema)}</div>
-      </div>`;
-    }
-  }
-
-  // Path params
-  if (ep.pathParams.length > 0) {
-    html += `<div class="insp-section">
-      <div class="insp-section-title">▾ Path Parameters</div>
-      <table class="insp-header-table">`;
-    for (const p of ep.pathParams) {
-      html += `<tr><td style="color:var(--accent)">{${escHtml(p.name)}}</td><td>${escHtml(p.schema?.type || "string")} ${p.example ? `— e.g. <span style="color:var(--text-secondary)">${escHtml(p.example)}</span>` : ""}</td></tr>`;
-    }
-    html += `</table></div>`;
-  }
-
-  // Auth
-  if (ep.authScheme) {
-    html += `<div class="insp-section">
-      <div class="insp-section-title">▾ Authentication</div>
-      <pre class="insp-pre">${escHtml(JSON.stringify(ep.authScheme, null, 2))}</pre>
-    </div>`;
-  }
-
-  if (!ep.requestSchema && statusCodes.length === 0 && ep.pathParams.length === 0) {
-    html += `<span style="color:var(--text-muted)">No schemas inferred yet.</span>`;
-  }
-
-  html += `</div>`;
-  return html;
-}
-
-function bindInspSearch() {
-  const input = $("inspSearchInput");
-  const bodyEl = $("inspRespBody");
-  const countEl = $("inspSearchCount");
-  const prevBtn = $("inspSearchPrev");
-  const nextBtn = $("inspSearchNext");
-  if (!input || !bodyEl) return;
-
-  // Store original text and markup (clearing the search restores the markup)
-  if (bodyEl._originalText === undefined) {
-    bodyEl._originalText = bodyEl.textContent;
-    bodyEl._originalHTML = bodyEl.innerHTML;
-  }
-
-  // If there was a previous search, re-apply
-  if (_inspSearchText) {
-    input.value = _inspSearchText;
-    searchHighlight(bodyEl, countEl, _inspSearchText);
-  }
-
-  input.addEventListener("input", () => {
-    const query = input.value.trim();
-    _inspSearchText = query;
-    bodyEl._searchIdx = 0;
-    searchHighlight(bodyEl, countEl, query);
-  });
-
-  // Enter = next, Shift+Enter = prev
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      const query = input.value.trim();
-      if (query) searchNav(bodyEl, countEl, query, e.shiftKey ? "prev" : "next");
-    }
-  });
-
-  // ▲/▼ buttons
-  if (prevBtn) prevBtn.addEventListener("click", () => {
-    const query = input.value.trim();
-    if (query) searchNav(bodyEl, countEl, query, "prev");
-  });
-  if (nextBtn) nextBtn.addEventListener("click", () => {
-    const query = input.value.trim();
-    if (query) searchNav(bodyEl, countEl, query, "next");
-  });
-
-  // Focus the search input
-  input.focus();
-}
-
 function maskValue(value) {
   if (!value || value.length <= 12) return "••••••••";
   return value.slice(0, 8) + "••••" + value.slice(-4);
 }
 
-// Inspector tab switching
-$("inspTabs").addEventListener("click", (e) => {
-  const tab = e.target.closest(".inspector-tab");
-  if (!tab) return;
-  $("inspTabs").querySelectorAll(".inspector-tab").forEach(t => {
-    t.classList.toggle("active", t === tab);
-  });
-  renderInspectorTab(tab.dataset.tab);
-});
-
-// Inspector close
-$("inspClose").addEventListener("click", closeInspector);
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !isInspectorOpen()) return;
-  // Dialogs above the inspector handle their own Escape
-  if ($overlay.classList.contains("open") || $markOverlay.classList.contains("open")) return;
-  if (_sensTarget) closeSensitivePicker();
-  else closeInspector();
-});
-
-// Inspector Edit & Resend button
-$("inspEditResend").addEventListener("click", () => {
-  const ep = state.endpoints.get(_inspKey);
-  if (!ep) return;
-  closeInspector();
-  const snap = ep.snapshots[ep.snapshots.length - 1];
-  if (snap) {
-    openComposer(snap);
-  } else {
-    openComposer({
-      url: ep.sampleUrls[0] || ep.baseUrl + ep.path,
-      method: ep.method.toUpperCase(),
-      headers: [],
-      body: null
-    });
-  }
+  if (e.key === "Escape" && _sensTarget) closeSensitivePicker();
 });
 
 // ═══════════════════════════════════════════════════════════════════
-// Shared Search Engine (used by quick view + inspector)
+// Shared Search Engine
 // ═══════════════════════════════════════════════════════════════════
 
 /**
