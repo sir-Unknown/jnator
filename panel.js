@@ -14,10 +14,10 @@ import { shouldCapture, sanitizeHeaders, detectAuth, detectQueryAuth } from "./l
 import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
 import { buildMaskedExamples, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/masked-examples.js";
 import { urlParams, typedParamValue } from "./lib/form-params.js";
-import { findValueMatches, MIN_VALUE_QUERY } from "./lib/value-search.js";
+import { findValueMatches, forEachValue, MIN_VALUE_QUERY } from "./lib/value-search.js";
 import {
   BODY_KINDS, CATEGORIES, CATEGORY_BY_ID, childPath, itemPath, emptyRules, mergeRules, ruleFor,
-  fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker
+  fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker, annotateSchema
 } from "./lib/sensitive-categories.js";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -494,7 +494,7 @@ function openMarkDialog() {
       <td><input type="checkbox" class="mark-row" data-idx="${i}" checked></td>
       <td><span class="method-badge ${m.method}">${m.method.toUpperCase()}</span> ${escText(m.endpointPath)}</td>
       <td>${m.where}: ${escText(m.path || "(root)")}</td>
-      <td class="mark-sample">${highlight(m.sample)}${m.count > 1 ? ` <span class="mark-count">×${m.count}</span>` : ""}</td>
+      <td class="mark-sample">${rule && rule.id !== "keep" ? concealedTextHtml(m.sample) : highlight(m.sample)}${m.count > 1 ? ` <span class="mark-count">×${m.count}</span>` : ""}</td>
       <td>${rule ? escText(CATEGORY_BY_ID.get(rule.id).label) : ""}</td>
     </tr>`;
   });
@@ -803,7 +803,7 @@ function renderDetail(key) {
     <div class="detail-section-title">Server</div>
     <code style="color:var(--info)">${escHtml(ep.baseUrl)}</code>
     <span style="color:var(--text-muted); margin-left:8px">(${ep.hitCount} requests observed)</span>
-    ${latestSnap ? `<div class="detail-url">${escHtml(latestSnap.url)}</div>
+    ${latestSnap ? `<div class="detail-url">${urlHtml(latestSnap.url, key)}</div>
       <span class="response-status s${String(latestSnap.responseStatus)[0]}xx">${escHtml(String(latestSnap.responseStatus))}</span>
       <span style="color:var(--text-muted)">${latestSnap.timestamp ? escHtml(new Date(latestSnap.timestamp).toLocaleString()) : ""}
       ${latestSnap.responseSize != null ? ` · ${formatBytes(latestSnap.responseSize)}` : ""}</span>` : ""}
@@ -841,12 +841,11 @@ function renderDetail(key) {
     html += `<div class="detail-section" data-detail-tabs="details payload">
       <div class="detail-section-title">Query Parameters</div>
       <table class="param-table">
-        <tr><th>Name</th><th>Type</th><th>Example</th></tr>
+        <tr><th>Name</th><th>Type</th></tr>
         ${ep.queryParams.map(p => `
           <tr>
             <td style="color:var(--info)">${escHtml(p.name)}</td>
             <td>${escHtml(p.schema?.type || "string")}</td>
-            <td style="color:var(--text-secondary)">${escHtml(p.example || "")}</td>
           </tr>
         `).join("")}
       </table>`;
@@ -880,7 +879,7 @@ function renderDetail(key) {
       <div class="schema-block" style="margin-top:0" id="respBody_reqBody"></div>`;
 
     if (hasRequestSchema) {
-      html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_reqBody">${syntaxHighlight(ep.requestSchema)}</div>`;
+      html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_reqBody">${schemaHtml(ep.requestSchema, key, "request")}</div>`;
     } else {
       html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_reqBody" data-empty="1"><span style="color:var(--text-muted)">No schema inferred</span></div>`;
     }
@@ -915,7 +914,7 @@ function renderDetail(key) {
         <div class="schema-block" style="margin-top:0" id="respBody_${status}"></div>`;
 
       if (resp.schema && Object.keys(resp.schema).length > 0) {
-        html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_${status}">${syntaxHighlight(resp.schema)}</div>`;
+        html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_${status}">${schemaHtml(resp.schema, key, "response")}</div>`;
       } else {
         html += `<div class="schema-block" style="margin-top:0;display:none" id="respSchema_${status}" data-empty="1"><span style="color:var(--text-muted)">No schema inferred</span></div>`;
       }
@@ -958,7 +957,7 @@ function renderDetail(key) {
         <tr class="log-row" data-snap-idx="${idx}" style="cursor:pointer">
           <td style="color:var(--text-muted);white-space:nowrap">${time}</td>
           <td><span class="response-status ${statusCls}" style="margin:0;font-size:10px;padding:0 5px">${status}</span></td>
-          <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary)" title="${escAttr(snap.url)}">${escHtml(shortUrl)}</td>
+          <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary)">${urlHtml(snap.url, key, shortUrl)}</td>
           <td style="color:var(--text-muted)">${size}</td>
           <td><button class="sample-url-replay log-replay-btn" data-snap-idx="${idx}" title="Open in composer">✎</button></td>
         </tr>
@@ -987,7 +986,7 @@ function renderDetail(key) {
       <div class="schema-block" style="font-size:10px; padding:8px 12px">`;
     for (const sUrl of ep.sampleUrls) {
       html += `<div class="sample-url-row">
-        <span class="sample-url-text" style="color:var(--text-secondary)">${escHtml(sUrl)}</span>
+        <span class="sample-url-text" style="color:var(--text-secondary)">${urlHtml(sUrl, key)}</span>
         <button class="sample-url-replay" data-url="${escAttr(sUrl)}" title="Open in composer">▶ Replay</button>
       </div>`;
     }
@@ -1046,6 +1045,7 @@ function renderDetail(key) {
         t.classList.toggle("active", isActive);
       });
 
+      if (view === "schema" && bodyEl) concealValues(bodyEl);
       if (bodyEl) bodyEl.style.display = view === "body" ? "block" : "none";
       if (schemaEl) schemaEl.style.display = view === "schema" ? "block" : "none";
 
@@ -1055,11 +1055,7 @@ function renderDetail(key) {
         input.value = "";
         // Restore both panels
         [bodyEl, schemaEl].forEach(el => {
-          if (el && el._originalHTML !== undefined) {
-            el.innerHTML = el._originalHTML;
-            el._searchIdx = -1;
-            el._searchTotal = 0;
-          }
+          if (el) searchHighlight(el, null, "");
         });
         const countEl = $detail.querySelector(`#respSearchCount_${status}`);
         if (countEl) countEl.textContent = "";
@@ -1135,9 +1131,10 @@ function renderDetail(key) {
     const bodyEl = $detail.querySelector(`#logBody_${idx}`);
     if (bodyEl) {
       if (snap.responseBody) {
-        let display = snap.responseBody;
-        try { display = JSON.stringify(JSON.parse(display), null, 2); } catch {}
-        bodyEl.textContent = display;
+        let parsed;
+        try { parsed = JSON.parse(snap.responseBody); } catch { /* plain text */ }
+        if (parsed === undefined) bodyEl.textContent = snap.responseBody;
+        else fillTree(bodyEl, parsed, "response", key);
       } else {
         bodyEl.innerHTML = '<span style="color:var(--text-muted)">No response body captured</span>';
       }
@@ -1146,23 +1143,19 @@ function renderDetail(key) {
     // Request content (headers + body)
     const reqEl = $detail.querySelector(`#logReq_${idx}`);
     if (reqEl) {
-      let reqContent = "";
-      // URL
-      reqContent += `${snap.method} ${snap.url}\n\n`;
-      // Headers
+      reqEl.innerHTML = `${escHtml(snap.method)} ${urlHtml(snap.url, key)}\n\n`;
       if (snap.headers?.length > 0) {
-        snap.headers.forEach(h => {
-          reqContent += `${h.name}: ${h.value}\n`;
-        });
+        reqEl.innerHTML += `<table class="param-table">${snap.headers.map(h =>
+          `<tr><td>${escHtml(h.name)}</td><td>${headerValueHtml(h)}</td></tr>`).join("")}</table>`;
       }
-      // Body
       if (snap.body) {
-        reqContent += "\n";
-        let bodyDisplay = snap.body;
-        try { bodyDisplay = JSON.stringify(JSON.parse(snap.body), null, 2); } catch {}
-        reqContent += bodyDisplay;
+        const body = document.createElement("div");
+        const request = parseRequestBody(snap);
+        if ("json" in request) fillTree(body, request.json, "request", key);
+        else if (request.form) fillTree(body, request.form, "request", key, true);
+        else body.textContent = snap.body;
+        reqEl.appendChild(body);
       }
-      reqEl.textContent = reqContent;
     }
   });
 
@@ -1175,6 +1168,9 @@ function renderDetail(key) {
       const bodyEl = $detail.querySelector(`#logBody_${idx}`);
       const reqEl = $detail.querySelector(`#logReq_${idx}`);
       const tabs = $detail.querySelectorAll(`.log-view-tab[data-idx="${idx}"]`);
+
+      const leaving = view === "request" ? bodyEl : reqEl;
+      if (leaving) concealValues(leaving);
 
       tabs.forEach(t => {
         const isActive = t.dataset.view === view;
@@ -1191,7 +1187,7 @@ function renderDetail(key) {
   // ── Bind: Log row click → expand/collapse response body ──
   $detail.querySelectorAll(".log-row").forEach(row => {
     row.addEventListener("click", (e) => {
-      if (e.target.closest(".log-replay-btn")) return;
+      if (e.target.closest("button")) return;
 
       const idx = parseInt(row.dataset.snapIdx);
       const expandRow = $detail.querySelector(`#logExpand_${idx}`);
@@ -1305,7 +1301,10 @@ function selectDetailTab(tab) {
 
   // Schema reuses the same panels and Copy/Search controls as Body | Schema.
   $detail.querySelectorAll(`.resp-tab[data-view="${tab === "schema" ? "schema" : "body"}"]`).forEach(button => button.click());
-  if (changed) $detail.scrollTop = 0;
+  if (changed) {
+    concealValues($detail);
+    $detail.scrollTop = 0;
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1511,8 +1510,6 @@ async function sendComposerRequest() {
   // Show loading state
   $composerRespStatus.innerHTML = '<span class="spinner"></span> <span style="color:var(--text-muted)">Sending in page context...</span>';
   $composerRespPre.textContent = "";
-  $composerRespPre._originalText = undefined; // reset search state
-  $composerRespPre._originalHTML = undefined;
   $composerTime.textContent = "";
 
   const startTime = performance.now();
@@ -2079,8 +2076,8 @@ $detail.addEventListener("click", async (e) => {
     return;
   }
 
-  // textContent is the shown JSON: mark badges are CSS, search marks only wrap text
-  if (await copyText(el.textContent)) {
+  // Copy only displayed JSON text: never raw data attributes or eye buttons.
+  if (await copyText(visibleTextNodes(el).map(node => node.data).join(""))) {
     btn.textContent = "✓ Copied";
     setTimeout(() => { btn.textContent = "⧉ Copy"; }, 1200);
   } else {
@@ -2110,8 +2107,20 @@ function formatBytes(bytes) {
   return `${(bytes / 1048576).toFixed(1)} MB`;
 }
 
-function syntaxHighlight(obj) {
-  return JSON.stringify(obj, null, 2)
+/** Inferred code values must not expose a field the user marked sensitive. */
+function schemaHtml(schema, endpointKey, where) {
+  const annotated = annotateSchema(schema, state.sensitiveRules, fieldRulesFor(state.sensitiveRules, where, endpointKey));
+  return syntaxHighlight(annotated, (_, value) => {
+    if (value && typeof value === "object" && value["x-sensitive"] && value.enum) {
+      const { enum: omitted, ...structure } = value;
+      return structure;
+    }
+    return value;
+  });
+}
+
+function syntaxHighlight(obj, replacer = null) {
+  return JSON.stringify(obj, replacer, 2)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"([^"]+)":/g, '<span style="color:#6cb4ee">"$1"</span>:')
     .replace(/: "([^"]+)"/g, ': <span style="color:#49cc90">"$1"</span>')
@@ -2134,21 +2143,75 @@ function renderHeaders(snap) {
     ${searchBarHtml("headersSearch", "Search in headers...", true)}
     <div id="headersContent">${groups.map(([label, headers]) => `
       <div class="detail-section-title">${label} (${headers.length})</div>
-      <table class="param-table">${headers.map(h => {
-        const sensitive = SENSITIVE_HEADER_NAMES.has(h.name.toLowerCase());
-        return `<tr><td>${escHtml(h.name)}</td><td>${sensitive
-          ? `<span class="header-masked">${escHtml(maskValue(h.value))}</span>
-             <span class="header-real" hidden>${escHtml(h.value)}</span>
-             <button class="header-reveal" data-reveal-header aria-pressed="false" title="Reveal value">👁</button>`
-          : escHtml(h.value)}</td></tr>`;
-      }).join("")}</table>`).join("")}</div>
+      <table class="param-table">${headers.map(h =>
+        `<tr><td>${escHtml(h.name)}</td><td>${headerValueHtml(h)}</td></tr>`).join("")}</table>`).join("")}</div>
   </details>`;
+}
+
+function headerValueHtml(header) {
+  return SENSITIVE_HEADER_NAMES.has(header.name.toLowerCase())
+    ? `<span class="header-masked">${escHtml(maskValue(header.value))}</span>
+       <span class="header-real" hidden>${escHtml(header.value)}</span>
+       <button class="header-reveal" data-reveal-header aria-pressed="false" title="Reveal value">👁</button>`
+    : escHtml(header.value);
 }
 
 // ─── Sensitive field marking ─────────────────────────────────────
 
 const ESC_CHARS = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escText = (s) => String(s).replace(/[&<>"']/g, c => ESC_CHARS[c]);
+
+const HIDDEN_VALUE = "••••••••";
+
+function revealButtonHtml() {
+  return `<button class="header-reveal value-reveal" data-reveal-value aria-pressed="false" aria-label="Show sensitive value" title="Show sensitive value">👁</button>`;
+}
+
+/** Conceal a textual occurrence outside a markable JSON tree (URL or search result). */
+function concealedTextHtml(text) {
+  return `<span class="concealed-text" data-value="${escText(text)}" data-mask="${HIDDEN_VALUE}" data-concealed="true">${HIDDEN_VALUE}</span>${revealButtonHtml()}`;
+}
+
+/** A marked query must not remain visible in another rendering of its full URL. */
+function urlHtml(url, endpointKey, shown = url) {
+  const fieldRules = fieldRulesFor(state.sensitiveRules, "query", endpointKey);
+  let sensitive = false;
+  forEachValue(urlParams(url), (_, path, key) => {
+    const rule = ruleFor(state.sensitiveRules, fieldRules, path, key);
+    if (rule && rule.id !== "keep") sensitive = true;
+  });
+  return sensitive ? concealedTextHtml(shown) : escText(shown);
+}
+
+function setValueConcealed(span, concealed) {
+  span.dataset.concealed = String(concealed);
+  span.textContent = concealed ? span.dataset.mask : span.dataset.value;
+  const button = span.nextElementSibling;
+  button.textContent = concealed ? "👁" : "🙈";
+  const label = concealed ? "Show sensitive value" : "Hide sensitive value";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-pressed", String(!concealed));
+}
+
+/** Revealing is temporary: rebuilding the view or changing its tab hides it again. */
+function concealValues(root) {
+  root.querySelectorAll('[data-concealed="false"]').forEach(span => {
+    setValueConcealed(span, true);
+    refreshValueSearch(span);
+  });
+}
+
+/** Refresh an active local search after showing or hiding a value. */
+function refreshValueSearch(element) {
+  for (let root = element.parentElement; root; root = root.parentElement) {
+    if (root._searchQuery !== undefined) {
+      searchHighlight(root, root._searchCountEl, root._searchQuery);
+      break;
+    }
+  }
+}
+
 
 /**
  * JSON as HTML laid out like JSON.stringify(value, null, 2), with every
@@ -2161,7 +2224,12 @@ function jsonTreeHtml(value, path, key, indent, fieldRules) {
     const mark = rule
       ? ` data-cat="${escText(rule.id)}" data-scope="${rule.scope}"`
       : "";
-    return `<span class="jv jv-${type}" data-path="${escText(path)}" data-key="${escText(key)}"${mark}>${escText(JSON.stringify(value))}</span>`;
+    const concealed = rule && rule.id !== "keep";
+    const text = JSON.stringify(value);
+    const mask = JSON.stringify(HIDDEN_VALUE);
+    const privateAttrs = concealed
+      ? ` data-value="${escText(text)}" data-mask="${escText(mask)}" data-concealed="true"` : "";
+    return `<span class="jv jv-${type}" data-path="${escText(path)}" data-key="${escText(key)}"${mark}${privateAttrs}>${escText(concealed ? mask : text)}</span>${concealed ? revealButtonHtml() : ""}`;
   }
 
   const pad = "  ".repeat(indent + 1);
@@ -2278,7 +2346,7 @@ function openSensitivePicker(span) {
   if (!state.endpoints.has(endpointKey)) return;
 
   let value;
-  try { value = JSON.parse(span.textContent); } catch { return; }
+  try { value = JSON.parse(span.dataset.value ?? span.textContent); } catch { return; }
 
   const path = span.dataset.path;
   const key = span.dataset.key;
@@ -2359,6 +2427,7 @@ $detail.addEventListener("click", (e) => {
     reveal.textContent = real.hidden ? "👁" : "🙈";
     reveal.title = real.hidden ? "Reveal value" : "Hide value";
     reveal.setAttribute("aria-pressed", String(!real.hidden));
+    refreshValueSearch(real);
     return;
   }
   const action = e.target.closest("[data-sens-action]");
@@ -2383,6 +2452,14 @@ $detail.addEventListener("click", (e) => {
 // Value clicks in any markable tree open the picker;
 // other clicks outside the picker close it.
 document.addEventListener("click", (e) => {
+  const reveal = e.target.closest("[data-reveal-value]");
+  if (reveal) {
+    const span = reveal.previousElementSibling;
+    setValueConcealed(span, span.dataset.concealed !== "true");
+    closeSensitivePicker();
+    refreshValueSearch(span);
+    return;
+  }
   const valueSpan = e.target.closest(".json-tree .jv");
   if (valueSpan) {
     openSensitivePicker(valueSpan);
@@ -2404,68 +2481,65 @@ document.addEventListener("keydown", (e) => {
 // Shared Search Engine
 // ═══════════════════════════════════════════════════════════════════
 
-/**
- * Highlights all matches in a body element and enables navigation.
- * Stores _originalText, _originalHTML, _searchIdx, _searchTotal on the element.
- * Restores original HTML (preserving syntax colors) when search is cleared.
- */
+/** Text that is actually displayed: hidden header values and controls are excluded. */
+function visibleTextNodes(root) {
+  const nodes = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return node.parentElement.closest("button, [hidden]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  return nodes;
+}
+
+/** Highlight visible text in place, keeping value spans, reveal buttons and hidden values intact. */
 function searchHighlight(bodyEl, countEl, query) {
   if (!bodyEl) return;
+  bodyEl._searchQuery = query;
+  bodyEl._searchCountEl = countEl;
+  bodyEl.querySelectorAll("mark.search-hit").forEach(mark => mark.replaceWith(document.createTextNode(mark.textContent)));
+  bodyEl.normalize();
 
-  // Store originals on first use
-  if (bodyEl._originalText === undefined) {
-    bodyEl._originalText = bodyEl.textContent;
-    bodyEl._originalHTML = bodyEl.innerHTML;
+  const nodes = visibleTextNodes(bodyEl);
+  const text = nodes.map(node => node.data).join("");
+  const matches = [];
+  if (query) {
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(escaped, "gi");
+    let match;
+    while ((match = regex.exec(text)) !== null) matches.push(match.index);
   }
+  bodyEl._searchTotal = matches.length;
+  bodyEl._searchIdx = matches.length ? Math.max(0, Math.min(bodyEl._searchIdx ?? 0, matches.length - 1)) : -1;
+  if (countEl) countEl.textContent = !query ? "" : matches.length ? `${bodyEl._searchIdx + 1} of ${matches.length}` : "0 results";
+  if (!matches.length) return;
 
-  // Clear case
-  if (!query) {
-    bodyEl.innerHTML = bodyEl._originalHTML; // restores syntax colors
-    bodyEl._searchIdx = -1;
-    bodyEl._searchTotal = 0;
-    if (countEl) countEl.textContent = "";
-    return;
+  let offset = 0;
+  let matchIndex = 0;
+  for (const node of nodes) {
+    const end = offset + node.data.length;
+    while (matchIndex < matches.length && matches[matchIndex] + query.length <= offset) matchIndex++;
+    if (matchIndex < matches.length && matches[matchIndex] < end) {
+      const fragment = document.createDocumentFragment();
+      let cursor = 0;
+      for (let i = matchIndex; i < matches.length && matches[i] < end; i++) {
+        const start = Math.max(0, matches[i] - offset);
+        const stop = Math.min(node.data.length, matches[i] + query.length - offset);
+        fragment.append(node.data.slice(cursor, start));
+        const mark = document.createElement("mark");
+        mark.className = i === bodyEl._searchIdx ? "search-hit current" : "search-hit";
+        mark.dataset.matchIdx = String(i);
+        mark.textContent = node.data.slice(start, stop);
+        fragment.append(mark);
+        cursor = stop;
+      }
+      fragment.append(node.data.slice(cursor));
+      node.replaceWith(fragment);
+    }
+    offset = end;
   }
-
-  const text = bodyEl._originalText;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regex = new RegExp(escaped, "gi");
-
-  const allMatches = [];
-  let m;
-  while ((m = regex.exec(text)) !== null) allMatches.push(m.index);
-
-  bodyEl._searchTotal = allMatches.length;
-
-  if (allMatches.length === 0) {
-    bodyEl.innerHTML = bodyEl._originalHTML;
-    bodyEl._searchIdx = -1;
-    if (countEl) countEl.textContent = "0 results";
-    return;
-  }
-
-  if (bodyEl._searchIdx === undefined || bodyEl._searchIdx < 0) bodyEl._searchIdx = 0;
-  if (bodyEl._searchIdx >= allMatches.length) bodyEl._searchIdx = 0;
-
-  const safeChars = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
-  const esc = (s) => s.replace(/[&<>]/g, c => safeChars[c]);
-  let html = "";
-  let lastIdx = 0;
-
-  allMatches.forEach((matchStart, i) => {
-    const matchEnd = matchStart + query.length;
-    html += esc(text.slice(lastIdx, matchStart));
-    const cls = i === bodyEl._searchIdx ? "search-hit current" : "search-hit";
-    html += `<mark class="${cls}" data-match-idx="${i}">${esc(text.slice(matchStart, matchEnd))}</mark>`;
-    lastIdx = matchEnd;
-  });
-  html += esc(text.slice(lastIdx));
-
-  bodyEl.innerHTML = html;
-  if (countEl) countEl.textContent = `${bodyEl._searchIdx + 1} of ${allMatches.length}`;
-
-  const currentMark = bodyEl.querySelector("mark.current");
-  if (currentMark) currentMark.scrollIntoView({ behavior: "smooth", block: "center" });
+  bodyEl.querySelector("mark.current")?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 function searchNav(bodyEl, countEl, query, direction) {

@@ -493,6 +493,8 @@
     .json-tree .jv[data-scope="key"]::after { background: transparent; color: var(--warning); outline: 1px dashed var(--warning); }
     .json-tree .jv[data-cat="keep"] { background: none; text-decoration: none; }
     .json-tree .jv[data-cat="keep"]::after { background: var(--accent); }
+    [data-concealed="true"] { color: var(--text-muted); }
+    .value-reveal { font-family: var(--sans); }
     .resp-copy {
       margin-left: auto; padding: 2px 8px; font-size: 9px; font-family: var(--mono); cursor: pointer;
       border: 1px solid var(--border); border-radius: 3px; background: var(--bg-card); color: var(--text-muted);
