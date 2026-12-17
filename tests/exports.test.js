@@ -336,13 +336,27 @@ test("marked URL parts are replaced in URL values; other parts are masked by typ
   const files = doc.examples.find(e => e.path.startsWith("/docs"));
   assert.equal(files.path, "/docs/<str:10:name>/profile");
   assert.deepEqual(asJson(api.responseBody), {
-    avatar: "https://<str:18:organization>/avatars/<str:10:name>/<str:9>?<str:5>=<secret>&<str:4>=<str:2>#<str:3>",
-    other: "<str:28>", plain: "<str:6>", password: "<secret>"
+    avatar: "https://<str:18:organization>/avatars/<str:10:name>/photo.png?token=<secret>&size=<int>#<str:3>",
+    other: "https://other.example.test/x", plain: "<str:6>", password: "<secret>"
   });
-  assert.equal(api.query.redirect_uri, "https://<str:18:organization>/<str:1>");
+  assert.equal(api.query.redirect_uri, "https://<str:18:organization>/a");
   assert.equal(files.url, "https://<str:18:organization>/docs/<str:10:name>/profile");
   assert.deepEqual(doc.servers, [API, "https://<str:18:organization>"]);
   assert.ok(!/files\.example|Jansen|token-value/.test(JSON.stringify(doc).replace(/avatars/g, "")));
+});
+
+test("absolute URLs keep their structure readable: static parts stay, data is masked; it can be switched off", () => {
+  const rules = emptyRules();
+  setKeyRule(rules, "email", "email");
+  const url = "https://user:pw@cdn.example.test:8443/files/6f9619ff-8b86-d011-b42d-00c04fc964ff/photo.png?size=64&sig=abcdefghijklmnop&flag&email=jan%40sample.example&access_token=t0k#frag";
+  const endpoints = capture([{ url: `${API}/u`, response: { avatar: url, path: "/just/a/path", mail: "mailto:jan@sample.example", text: "see https://cdn.example.test/x now", empty: "https://" } }]);
+  const body = options => buildMaskedExamples(endpoints, options).examples[0].responseBody;
+  assert.deepEqual(asJson(body({ rules })), {
+    avatar: "https://<str:4>:<secret>@cdn.example.test:8443/files/<str:36>/photo.png?size=<int>&sig=<str:16>&flag&email=<str:18:email>&access_token=<secret>#<str:4>",
+    path: "<str:12>", mail: "<str:25>", text: "<str:34>", empty: "https://"
+  });
+  assert.equal(body({ urlStructure: false }).avatar, `<str:${url.length}>`);
+  assert.ok(!/jan|abcdefghijklmnop|6f9619ff|pw@|t0k/.test(JSON.stringify(body({ rules }))));
 });
 
 test("exact-value marks are never exported or imported, and drop matching inferred enums", () => {
@@ -430,7 +444,7 @@ test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes
 
   const expandedReturnUrl = {
     url: "/connect/authorize/callback",
-    query: { client_id: "eu.app", redirect_uri: "<str:38>", scope: "openid api", code_challenge: "<str:6>" }
+    query: { client_id: "eu.app", redirect_uri: "https://app.example.test/callback.html", scope: "openid api", code_challenge: "<str:6>" }
   };
   const [loginPage, loginPost] = doc.examples.filter(f => f.path === "/Account/Login");
   assert.deepEqual(asJson(loginPage.query), { ReturnUrl: expandedReturnUrl });

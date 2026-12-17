@@ -15,7 +15,7 @@ import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
 import { buildMaskedExamples, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/masked-examples.js";
 import { urlParams, typedParamValue } from "./lib/form-params.js";
 import { findValueMatches, forEachValue, markableBodies, MIN_VALUE_QUERY } from "./lib/value-search.js";
-import { urlTokens, urlParts, PART_LABELS } from "./lib/url-parts.js";
+import { urlTokens, urlParts, isAbsoluteUrl, PART_LABELS } from "./lib/url-parts.js";
 import { summarizePrivacy, overviewValues } from "./lib/privacy-overview.js";
 import { collectValues, groupValues } from "./lib/value-inventory.js";
 import { summarizeAll } from "./lib/global-overview.js";
@@ -876,10 +876,10 @@ function renderOverview(ep, endpointKey) {
   </div>`;
 }
 
-/** Review state of the Values tab: kept for the session, shown values reset with the tab or endpoint. */
+/** Review state of the Values tab, kept for the session. The values are shown: the tab exists to pick the sensitive ones. */
 const valuesView = {
   scope: "all", group: "field", filter: "", unmarked: false, splitUrls: false, category: "",
-  shown: false, selected: new Set(), endpointKey: null, visible: []
+  shown: true, selected: new Set(), endpointKey: null, visible: []
 };
 const VALUES_LIMIT = 500;
 
@@ -956,7 +956,7 @@ function renderValuesList() {
       (${occurrences} occurrences) in ${endpointOnly ? "this endpoint" : "all endpoints"}${matching.length > VALUES_LIMIT
         ? `; the first ${VALUES_LIMIT} are shown, filter to narrow down` : ""}.
       ${automaticSecrets ? `${automaticSecrets} value${automaticSecrets === 1 ? "" : "s"} in secret fields ${automaticSecrets === 1 ? "is" : "are"} not listed.` : ""}
-      Values are hidden until you show them, and marked values stay hidden.</p>
+      Marked values stay hidden; Hide values conceals the whole list.</p>
     ${visible.length ? `<table class="param-table values-table">
       <tr><th><input type="checkbox" data-values-all aria-label="Select all shown"></th><th>Value</th><th>Type</th><th>Count</th><th>Where</th><th>Marked</th></tr>
       ${rows}</table>` : `<p class="overview-note">No values match.</p>`}`;
@@ -1083,7 +1083,6 @@ function renderGlobalOverview() {
   if (state.detailTab !== "values") state.detailTab = "overview";
   if (valuesView.endpointKey !== null) {
     valuesView.endpointKey = null;
-    valuesView.shown = false;
     valuesView.selected.clear();
   }
   const rules = state.sensitiveRules;
@@ -1255,7 +1254,6 @@ function renderDetail(key) {
   closeSensitivePicker();
   if (valuesView.endpointKey !== key) {
     valuesView.endpointKey = key;
-    valuesView.shown = false;
     valuesView.selected.clear();
   }
   const latestSnap = ep.snapshots[ep.snapshots.length - 1];
@@ -1787,7 +1785,6 @@ function selectDetailTab(tab) {
   $detail.querySelectorAll(`.resp-tab[data-view="${tab === "schema" ? "schema" : "body"}"]`).forEach(button => button.click());
   if (changed) {
     hideOverviewValues();
-    valuesView.shown = false;
     concealValues($detail);
     $detail.scrollTop = 0;
   }
@@ -2212,7 +2209,8 @@ function today() {
 function exportMaskedExamples(endpoints, name) {
   const doc = buildMaskedExamples(endpoints, {
     rules: state.sensitiveRules,
-    compactArrays: $("optCompactArrays").checked
+    compactArrays: $("optCompactArrays").checked,
+    urlStructure: $("optUrlStructure").checked
   });
   if (doc.examples.length === 0) {
     showToast("No responses captured for these endpoints");
@@ -2699,7 +2697,11 @@ function urlHtml(url, endpointKey, shown = url) {
 
 function setValueConcealed(span, concealed) {
   span.dataset.concealed = String(concealed);
-  span.textContent = concealed ? span.dataset.mask : span.dataset.value;
+  if (span.classList.contains("jv-url")) {
+    for (const part of span.querySelectorAll(".jvp[data-real]")) part.textContent = concealed ? part.dataset.mask : part.dataset.real;
+  } else {
+    span.textContent = concealed ? span.dataset.mask : span.dataset.value;
+  }
   const button = span.nextElementSibling;
   button.textContent = concealed ? "👁" : "🙈";
   const label = concealed ? "Show sensitive value" : "Hide sensitive value";
@@ -2728,12 +2730,61 @@ function refreshValueSearch(element) {
 
 
 /**
+ * An absolute URL (or a path with a query) as a markable value whose parts are clickable, with each
+ * query or fragment parameter on its own line. The text is still the JSON string, so copying is unchanged.
+ * Parts marked as exact values are hidden behind one eye for the whole URL.
+ */
+function structuredUrlHtml(value, path, key, rule) {
+  const tokens = urlTokens(value);
+  if (!tokens || !(isAbsoluteUrl(tokens) || (value.startsWith("/") && value.includes("?")))) return null;
+  const rules = state.sensitiveRules;
+  const text = (raw) => escText(JSON.stringify(raw).slice(1, -1));
+  let html = `"`;
+  let inLine = false;
+  let index = 0;
+  let hidden = 0;
+  let first = null;
+  const labels = new Set();
+  for (const { raw, part } of tokens) {
+    if (!part) {
+      if (raw === "?" || raw === "&" || raw === "#") {
+        if (inLine) html += `</span>`;
+        html += `<br><span class="url-line">`; // a break, not a block: the comma and badge stay on the last line
+        inLine = true;
+      }
+      html += text(raw);
+      continue;
+    }
+    const id = rules.values[part.text];
+    const concealed = id && id !== "keep";
+    if (concealed) {
+      hidden++;
+      first ??= id;
+      labels.add(categoryById(rules, id).label);
+    }
+    html += `<span class="jvp${id ? " jvp-marked" : ""}" data-part="${index++}"${concealed
+      ? ` data-real="${text(raw)}" data-mask="${HIDDEN_VALUE}" title="${escText(categoryById(rules, id).label)}"` : ""}>${concealed ? HIDDEN_VALUE : text(raw)}</span>`;
+  }
+  html += `"`;
+  if (inLine) html += `</span>`;
+
+  const mark = rule
+    ? ` data-cat="${escText(rule.id)}" data-category-label="${escText(categoryById(rules, rule.id).label)}" data-scope="${rule.scope}"`
+    : hidden ? ` data-cat="${escText(first)}" data-category-label="${escText([...labels].join(", "))}" data-scope="part"` : "";
+  return `<span class="jv jv-string jv-url" data-path="${escText(path)}" data-key="${escText(key)}" data-value="${escText(JSON.stringify(value))}"${mark}${hidden ? ` data-concealed="true"` : ""}>${html}</span>${hidden ? revealButtonHtml() : ""}`;
+}
+
+/**
  * JSON as HTML laid out like JSON.stringify(value, null, 2), with every
  * primitive in a clickable span carrying its field path and key.
  */
 function jsonTreeHtml(value, path, key, indent, fieldRules) {
   if (value === null || typeof value !== "object") {
     const rule = ruleFor(state.sensitiveRules, fieldRules, path, key, value);
+    if (typeof value === "string" && (!rule || rule.id === "keep")) {
+      const structured = structuredUrlHtml(value, path, key, rule);
+      if (structured) return structured;
+    }
     const partial = rule ? null : partMaskedUrl(value); // a URL with marked parts
     const type = value === null ? "null" : typeof value;
     const mark = rule
@@ -2946,17 +2997,26 @@ function pickerChoicesHtml() {
   return html;
 }
 
-function openSensitivePicker(span) {
+/** @param {Element|null} [partEl] - The URL part that was clicked, if the value is a URL */
+function openSensitivePicker(span, partEl = null) {
   const tree = span.closest("[data-where]");
   let value;
   try { value = JSON.parse(span.dataset.value ?? span.textContent); } catch { return; }
   openFieldPicker({
     endpointKey: tree.dataset.endpoint, path: span.dataset.path,
     key: span.dataset.key, where: tree.dataset.where, params: tree.dataset.params === "1"
-  }, value, span.getBoundingClientRect());
+  }, value, (partEl || span).getBoundingClientRect(), partEl ? Number(partEl.dataset.part) : -1);
 }
 
-function openFieldPicker({ endpointKey, path, key, where, params: isParams }, value, rect) {
+/** Scope options and category buttons follow whether a URL part or the whole value is chosen. */
+function syncPickerPart() {
+  const part = selectedPartIndex() >= 0;
+  $("sensScopeKey").disabled = part || !_sensTarget.key;
+  $("sensScopeValue").disabled = part || valueKey(_sensTarget.value) === null;
+  $sensPicker.querySelector(".sens-picker-dyn").innerHTML = pickerChoicesHtml();
+}
+
+function openFieldPicker({ endpointKey, path, key, where, params: isParams }, value, rect, partIndex = -1) {
   if (!state.endpoints.has(endpointKey)) return;
   const rule = ruleFor(state.sensitiveRules, fieldRulesFor(state.sensitiveRules, where, endpointKey), path, key, value);
   const anonymizer = createAnonymizer();
@@ -2964,7 +3024,8 @@ function openFieldPicker({ endpointKey, path, key, where, params: isParams }, va
     ? anonymizer.anonymizeParamText(value, key)
     : anonymizer.anonymizeValue(value, key);
   const exact = valueKey(value);
-  const parts = (typeof value === "string" ? urlParts(value) : []).filter(part => valueKey(part.text) !== null);
+  const allParts = typeof value === "string" ? urlParts(value) : [];
+  const parts = allParts.filter(part => valueKey(part.text) !== null);
   const counts = countOccurrences([...new Set([...(exact === null ? [] : [exact]), ...parts.map(part => part.text)])]);
   _sensTarget = { path, key, where, endpointKey, value, isParams: !!isParams, parts };
 
@@ -2980,6 +3041,11 @@ function openFieldPicker({ endpointKey, path, key, where, params: isParams }, va
     ${parts.length ? partsHtml(parts, counts) : ""}
     <div class="sens-picker-dyn">${pickerChoicesHtml()}</div>`;
   $sensPicker.classList.add("open");
+  const chosen = parts.indexOf(allParts[partIndex]);
+  if (chosen >= 0) {
+    $sensPicker.querySelector(`input[name="sensPart"][value="${chosen}"]`).checked = true;
+    syncPickerPart();
+  }
 
   // Below the value, kept inside the window
   const { offsetWidth: w, offsetHeight: h } = $sensPicker;
@@ -2995,13 +3061,7 @@ $sensPicker.addEventListener("change", (e) => {
   const scopeValue = $("sensScopeValue");
   if (e.target === scopeKey && scopeKey.checked) scopeValue.checked = false;
   if (e.target === scopeValue && scopeValue.checked) scopeKey.checked = false;
-  if (e.target.name === "sensPart") {
-    // A URL part is always marked as an exact text, so the scope options do not apply to it
-    const part = selectedPartIndex() >= 0;
-    scopeKey.disabled = part || !_sensTarget.key;
-    scopeValue.disabled = part || valueKey(_sensTarget.value) === null;
-    $sensPicker.querySelector(".sens-picker-dyn").innerHTML = pickerChoicesHtml();
-  }
+  if (e.target.name === "sensPart") syncPickerPart(); // a URL part is always marked as an exact text
 });
 
 function closeSensitivePicker() {
@@ -3151,7 +3211,7 @@ document.addEventListener("click", (e) => {
   }
   const valueSpan = e.target.closest(".json-tree .jv");
   if (valueSpan) {
-    openSensitivePicker(valueSpan);
+    openSensitivePicker(valueSpan, e.target.closest(".jvp"));
     return;
   }
   if (_sensTarget && !e.target.closest("#sensitivePicker")) closeSensitivePicker();

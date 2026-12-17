@@ -500,6 +500,10 @@
     .json-tree .jk { color: #6cb4ee; }
     .json-tree .jv { cursor: pointer; border-radius: 2px; }
     .json-tree .jv:hover { background: var(--accent-glow); outline: 1px solid var(--accent-dim); }
+    .json-tree .jv-url .url-line { padding-left: 2ch; }
+    .json-tree .jvp { cursor: pointer; border-radius: 2px; }
+    .json-tree .jvp:hover { background: rgba(255, 217, 61, 0.28); outline: 1px solid var(--warning); }
+    .json-tree .jvp-marked { text-decoration: underline dashed var(--warning); }
     .json-tree .jv-string { color: #49cc90; }
     .json-tree .jv-number { color: #fca130; }
     .json-tree .jv-boolean { color: #ff6b6b; }
@@ -632,6 +636,10 @@
         <label class="menu-item" title="Only masked JSON bodies: keep the first example of each distinct set of keys and types, regardless of values. Originals stay complete.">
           <span><input type="checkbox" id="optCompactArrays"> Compact repeated structures</span>
           <span class="menu-hint">masked JSON lists only; originals unchanged</span>
+        </label>
+        <label class="menu-item" title="Masked examples only: a URL such as https://host/files/&lt;id&gt;?size=&lt;int&gt; keeps its host, static path segments and parameter names; ids, parameter values, user info and fragments are masked. Off: every URL becomes one &lt;str:N&gt;. Marks always apply.">
+          <span><input type="checkbox" id="optUrlStructure" checked> Keep URL structure</span>
+          <span class="menu-hint">hosts, static paths and parameter names stay readable</span>
         </label>
         <div class="menu-sep"></div>
         <div class="menu-section" id="selectionMenuHint">Use ☐ Select endpoints to pick endpoints</div>
