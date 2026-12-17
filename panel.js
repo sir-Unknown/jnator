@@ -19,6 +19,7 @@ import { urlTokens, urlParts, isAbsoluteUrl, PART_LABELS } from "./lib/url-parts
 import { summarizePrivacy, overviewValues } from "./lib/privacy-overview.js";
 import { collectValues, groupValues } from "./lib/value-inventory.js";
 import { summarizeAll } from "./lib/global-overview.js";
+import { importProblem, harEntriesFromOriginals } from "./lib/import-originals.js";
 import {
   BODY_KINDS, categoriesFor, categoryById, addCategory, childPath, itemPath, emptyRules, mergeRules, ruleFor,
   fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker, annotateSchema,
@@ -2154,6 +2155,53 @@ $("btnPause").addEventListener("click", () => {
   $statusDot.classList.toggle("paused", !state.capturing);
   $statusText.textContent = state.capturing ? "Listening..." : "Paused";
 });
+
+// ─── Import of an earlier export ─────────────────────────────────
+
+$("btnImport").addEventListener("click", () => $("importFile").click());
+
+$("importFile").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+
+  let doc;
+  try { doc = JSON.parse(await file.text()); } catch {
+    showToast("Not a JSON file");
+    return;
+  }
+  const problem = importProblem(doc);
+  if (problem) {
+    showToast(problem);
+    return;
+  }
+  importOriginals(doc);
+});
+
+/** Add the requests of an original export through the normal capture pipeline; requests already present are skipped. */
+function importOriginals(doc) {
+  const { entries, skipped } = harEntriesFromOriginals(doc);
+  const seen = new Set();
+  for (const endpoint of state.endpoints.values()) {
+    for (const s of endpoint.snapshots) seen.add(`${s.timestamp} ${s.method.toUpperCase()} ${s.url}`);
+  }
+
+  let imported = 0;
+  for (const entry of entries) {
+    const timestamp = Date.parse(entry.startedDateTime);
+    const id = `${timestamp} ${entry.request.method.toUpperCase()} ${entry.request.url}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    state.requestCount++;
+    processEntry(entry, timestamp);
+    imported++;
+  }
+  const duplicates = entries.length - imported;
+  updateStats();
+  renderEndpointList();
+  scheduleValueSearch();
+  showToast(`Imported ${imported} request${imported === 1 ? "" : "s"}${duplicates ? `, ${duplicates} already present` : ""}${skipped ? `, ${skipped} unusable skipped` : ""}`);
+}
 
 $("btnClear").addEventListener("click", () => {
   state.endpoints.clear();

@@ -1,0 +1,107 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { importProblem, harEntriesFromOriginals, ORIGINALS_GENERATOR } from "../lib/import-originals.js";
+import { buildOriginals, buildMaskedExamples, parseRequestBody } from "../lib/masked-examples.js";
+import { normalizePath, extractBaseUrl } from "../lib/normalizer.js";
+
+const API = "https://api.example.test";
+
+/** Endpoints built from HAR-like entries the way the panel's processEntry builds them. */
+function ingest(entries) {
+  const endpoints = new Map();
+  for (const entry of entries) {
+    const url = new URL(entry.request.url);
+    const { normalized } = normalizePath(url.pathname);
+    const key = `${entry.request.method.toLowerCase()} ${normalized}`;
+    if (!endpoints.has(key)) {
+      endpoints.set(key, { path: normalized, method: entry.request.method.toLowerCase(), baseUrl: extractBaseUrl(entry.request.url), snapshots: [] });
+    }
+    const snapshot = {
+      url: entry.request.url, method: entry.request.method, headers: entry.request.headers,
+      body: entry.request.postData?.text || null, responseStatus: entry.response.status,
+      responseHeaders: entry.response.headers, responseBody: null, timestamp: Date.parse(entry.startedDateTime)
+    };
+    endpoints.get(key).snapshots.push(snapshot);
+    entry.getContent((content) => { if (content) snapshot.responseBody = content; });
+  }
+  return endpoints;
+}
+
+const json = { name: "Content-Type", value: "application/json" };
+const form = { name: "Content-Type", value: "application/x-www-form-urlencoded" };
+const html = { name: "Content-Type", value: "text/html; charset=utf-8" };
+
+function original() {
+  return ingest([
+    { startedDateTime: "2026-05-01T10:00:00.000Z", request: { url: `${API}/users/42?q=a%20b&x=1&x=2`, method: "GET", headers: [{ name: "Authorization", value: "Bearer t0k" }] },
+      response: { status: 200, headers: [json], content: { size: 1 } }, getContent: cb => cb(JSON.stringify({ id: 42, name: "Jan", list: [1, null, "x"] })) },
+    { startedDateTime: "2026-05-01T10:00:01.000Z", request: { url: `${API}/posts`, method: "POST", headers: [json], postData: { text: JSON.stringify({ title: "Hi", tags: ["a"] }) } },
+      response: { status: 201, headers: [json], content: { size: 1 } }, getContent: cb => cb("true") },
+    { startedDateTime: "2026-05-01T10:00:02.000Z", request: { url: `${API}/login?ReturnUrl=${encodeURIComponent("/cb?client_id=x&scope=a%20b")}`, method: "POST", headers: [form], postData: { text: "Username=jan&Password=geheim&ReturnUrl=%2Fcb%3Fclient_id%3Dx" } },
+      response: { status: 200, headers: [html], content: { size: 1 } }, getContent: cb => cb("<html>login</html>") },
+    { startedDateTime: "2026-05-01T10:00:03.000Z", request: { url: `${API}/raw`, method: "PUT", headers: [{ name: "Content-Type", value: "text/plain" }], postData: { text: "plain body" } },
+      response: { status: 204, headers: [], content: { size: 0 } }, getContent: cb => cb(null) }
+  ]);
+}
+
+test("an original export is accepted; masked, marks and unknown files are refused with a pointer", () => {
+  const doc = buildOriginals(original());
+  assert.equal(doc.generator, ORIGINALS_GENERATOR);
+  assert.equal(importProblem(doc), null);
+  assert.match(importProblem(buildMaskedExamples(original())), /masked export.*original\.json/);
+  assert.match(importProblem({ generator: "Jnator sensitive fields", keys: {} }), /Import marks/);
+  for (const bad of [null, [], "text", 5, {}, { generator: ORIGINALS_GENERATOR }, { generator: ORIGINALS_GENERATOR, examples: {} }]) {
+    assert.ok(importProblem(bad), JSON.stringify(bad));
+  }
+  assert.match(importProblem({ generator: ORIGINALS_GENERATOR, examples: new Array(20001).fill({}) }), /Too many/);
+});
+
+test("importing an original export restores the same originals and masked examples", () => {
+  const before = original();
+  const doc = JSON.parse(JSON.stringify(buildOriginals(before)));
+  const { entries, skipped } = harEntriesFromOriginals(doc);
+  assert.equal(skipped, 0);
+  assert.equal(entries.length, doc.examples.length);
+
+  const after = ingest(entries);
+  const again = JSON.parse(JSON.stringify(buildOriginals(after)));
+  const strip = ({ requestHeaders, ...rest }) => rest;
+  assert.deepEqual(again.examples.map(strip), doc.examples.map(strip));
+  assert.deepEqual(again.examples.map(e => e.requestHeaders), doc.examples.map(e => e.requestHeaders));
+  assert.deepEqual(JSON.parse(JSON.stringify(buildMaskedExamples(after))), JSON.parse(JSON.stringify(buildMaskedExamples(before))));
+});
+
+test("request bodies, forms, pages, empty bodies and capture times survive the round trip", () => {
+  const doc = JSON.parse(JSON.stringify(buildOriginals(original())));
+  const { entries } = harEntriesFromOriginals(doc);
+  const byPath = path => entries.find(e => new URL(e.request.url).pathname === path);
+
+  assert.equal(byPath("/posts").request.postData.text, JSON.stringify({ title: "Hi", tags: ["a"] }));
+  assert.equal(byPath("/raw").request.postData.text, "plain body");
+  assert.equal(byPath("/users/42").request.postData, undefined);
+  const login = byPath("/login");
+  assert.deepEqual(parseRequestBody({ body: login.request.postData.text, headers: login.request.headers }).form.Username, "jan");
+  assert.equal(login.request.postData.text, "Username=jan&Password=geheim&ReturnUrl=%2Fcb%3Fclient_id%3Dx", "an expanded ReturnUrl is written back as one value");
+
+  let content;
+  byPath("/login").getContent(c => { content = c; });
+  assert.equal(content, "<html>login</html>");
+  byPath("/raw").getContent(c => { content = c; });
+  assert.equal(content, null);
+  assert.deepEqual(byPath("/users/42").request.queryString, [{ name: "q", value: "a b" }, { name: "x", value: "1" }, { name: "x", value: "2" }]);
+  assert.equal(byPath("/users/42").request.headers[0].value, "Bearer t0k");
+  assert.deepEqual(entries.map(e => e.startedDateTime), doc.examples.map(e => e.capturedAt));
+  assert.equal(byPath("/users/42").request.url, `${API}/users/42?q=a%20b&x=1&x=2`, "the URL text is kept as exported");
+});
+
+test("unusable examples are skipped and counted, and the rest is imported", () => {
+  const doc = JSON.parse(JSON.stringify(buildOriginals(original())));
+  doc.examples.push({ url: "not a url", method: "GET", status: 200 }, { url: `${API}/x`, method: 5, status: 200 },
+    { url: `${API}/x`, method: "GET", status: "200" }, null, { url: `${API}/ok`, method: "GET", status: 200, capturedAt: "nonsense" });
+  const { entries, skipped } = harEntriesFromOriginals(doc);
+  assert.equal(skipped, 4);
+  assert.equal(entries.length, doc.examples.length - 4);
+  const ok = entries.at(-1);
+  assert.ok(!Number.isNaN(Date.parse(ok.startedDateTime)), "a missing capture time becomes now");
+  assert.deepEqual(ok.request.headers, []);
+});
