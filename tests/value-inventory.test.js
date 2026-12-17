@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectValues, groupValues, rankValues, classifyValue } from "../lib/value-inventory.js";
+import { collectValues, groupValues, rankValues, paginate, classifyValue } from "../lib/value-inventory.js";
 import { emptyRules, setFieldRule, setKeyRule, setValueRule } from "../lib/sensitive-categories.js";
 
 function endpoint(snapshots) {
@@ -123,6 +123,31 @@ test("hints are per field name, shown only when grouping by field name; other gr
   assert.equal(groupValues([], "field", "sensitive").length, 0);
   const { values: parts } = collectValues(new Map([["get /x", endpoint([{ response: { link: "https://files.example.test/a?mail=x" } }])]]), emptyRules(), { splitUrls: true });
   assert.ok(groupValues(parts, "field", "sensitive").filter(g => g.label.startsWith("URL ")).every(g => g.hint === null), "URL parts carry no name hint");
+});
+
+test("pages hold a fixed number of values still to review; marked ones do not count and never leave a gap", () => {
+  const group = (label, n, doneFrom = Infinity) => ({ label, values: Array.from({ length: n }, (_, i) => ({ id: `${label}${i}`, done: i >= doneFrom })) });
+  const done = v => v.done;
+  assert.deepEqual(paginate([], done, 3), []);
+  assert.deepEqual(paginate([group("a", 0)], done, 3), []);
+
+  const pages = paginate([group("a", 4), group("b", 5)], done, 3);
+  assert.deepEqual(pages.map(p => p.map(s => `${s.group.label}:${s.values.length}${s.continued ? "+" : ""}`)),
+    [["a:3"], ["a:1+", "b:2"], ["b:3+"]], "a group continues on the next page and says so");
+  assert.equal(pages.flat().reduce((n, s) => n + s.values.length, 0), 9, "no value is lost or listed twice");
+  assert.deepEqual(pages.flatMap(p => p.flatMap(s => s.values.map(v => v.id))), ["a0", "a1", "a2", "a3", "b0", "b1", "b2", "b3", "b4"], "order is kept");
+
+  // marked values (done) do not use up a page, so the page fills up with values to review
+  const marked = paginate([group("a", 5, 1), group("b", 5)], done, 4); // a0 to review, a1..a4 marked
+  assert.deepEqual(marked.map(p => p.map(s => s.values.map(v => v.id).join(","))), [["a0,a1,a2,a3,a4", "b0,b1,b2"], ["b3,b4"]],
+    "the marked rows of a stay on page 1, and page 1 still gets four values to review");
+  // a page is full only when the next value needs review
+  const tail = paginate([group("a", 3), group("b", 2, 0)], done, 3);
+  assert.deepEqual(tail.map(p => p.flatMap(s => s.values.map(v => v.id))), [["a0", "a1", "a2", "b0", "b1"]], "trailing marked values join the last page");
+
+  // a page of nothing but marked values is capped, so a huge marked group does not make one huge page
+  const all = paginate([group("m", 7, 0)], done, 2);
+  assert.deepEqual(all.map(p => p.reduce((n, s) => n + s.values.length, 0)), [4, 3]);
 });
 
 test("values are classified by shape and grouped by field name, type or not at all", () => {

@@ -17,7 +17,7 @@ import { urlParams, typedParamValue } from "./lib/form-params.js";
 import { findValueMatches, forEachValue, markableBodies, MIN_VALUE_QUERY } from "./lib/value-search.js";
 import { urlTokens, urlParts, isAbsoluteUrl, PART_LABELS } from "./lib/url-parts.js";
 import { summarizePrivacy, overviewValues } from "./lib/privacy-overview.js";
-import { collectValues, groupValues, rankValues } from "./lib/value-inventory.js";
+import { collectValues, groupValues, rankValues, paginate } from "./lib/value-inventory.js";
 import { summarizeAll } from "./lib/global-overview.js";
 import { importKind, importProblem, harEntriesFromOriginals } from "./lib/import-originals.js";
 import {
@@ -851,10 +851,10 @@ function renderOverview(ep, endpointKey) {
 /** Review state of the Values tab, kept for the session. The values are shown: the tab exists to pick the sensitive ones. */
 const valuesView = {
   scope: "all", group: "field", sort: "az", filter: "", unmarked: false, splitUrls: false, category: "",
-  shown: true, selected: new Set(), endpointKey: null, visible: [], groups: [],
+  shown: true, selected: new Set(), endpointKey: null, visible: [], groups: [], matching: [], page: 0, pageCount: 1,
   revealed: new Set() // texts shown by a click on their bullets while hidden or marked; reset with the tab
 };
-const VALUES_LIMIT = 500;
+const PAGE_SIZE = 500; // values still to review per page; marked ones do not count (see paginate)
 
 function renderValuesTab() {
   const view = valuesView;
@@ -876,6 +876,7 @@ function renderValuesTab() {
       <span class="overview-source" id="valuesSelected" role="status"></span>
     </div>
     <div id="valuesNote"></div>
+    <div id="valuesPager"></div>
     <div id="valuesList" class="values-scroll"></div>`;
   renderValuesList();
 }
@@ -891,18 +892,24 @@ function renderValuesList() {
   // Ranked before the limit: values that look personal must not be cut off by it
   const matching = rankValues(values.filter(v => (!needle || v.text.toLowerCase().includes(needle))
     && !(view.unmarked && (v.exact || v.ruled === v.count))), view.sort);
-  const visible = matching.slice(0, VALUES_LIMIT);
+  const done = v => v.exact || v.ruled === v.count; // marked everywhere it occurs: stays hidden
+  // Every matching value is on some page. A page lists the groups it touches (a group that carries on from
+  // the previous page says so); marking a value lets the next one move up. Kept, so that a group's number
+  // in a handler is the one that was drawn.
+  view.matching = matching;
+  const pages = paginate(groupValues(matching, view.group, view.sort), done, PAGE_SIZE);
+  view.pageCount = Math.max(1, pages.length);
+  view.page = Math.min(view.page, view.pageCount - 1);
+  view.groups = (pages[view.page] || []).map(({ group, values, continued }) => ({ ...group, all: group.values, values, continued }));
+  const visible = view.groups.flatMap(group => group.values);
   view.visible = visible;
   const index = new Map(visible.map((v, i) => [v, i]));
-  const done = v => v.exact || v.ruled === v.count; // marked everywhere it occurs: stays hidden
   let rows = "";
-  // Kept, so that a group's number in a handler is the one that was drawn
-  view.groups = groupValues(visible, view.group, view.sort);
   view.groups.forEach((group, g) => {
     // Alternating groups get a light background, and a blank line follows each group
     const band = g % 2 ? " values-band" : "";
     if (group.label) {
-      const all = group.values.every(v => view.selected.has(v.text));
+      const all = group.all.every(v => view.selected.has(v.text)); // the whole group, also on other pages
       const current = group.key ? rules.keys[group.key] : undefined;
       const groupMark = group.key
         ? `<span class="values-group-mark">${catSelectHtml("group", current, `Mark all “${group.key}” as…`,
@@ -910,7 +917,7 @@ function renderValuesList() {
             ? ` <button class="header-reveal" data-values-group-remove="${g}" title="Remove the mark for every ${escAttr(group.key)} field">✕</button>` : ""}</span>`
         : "";
       rows += `<tr class="values-group${band}"><td colspan="6"><div class="values-group-head"><label><input type="checkbox" data-values-group="${g}"${all ? " checked" : ""}>
-        ${escText(group.label)} <span class="overview-source">${group.values.length}</span>
+        ${escText(group.label)} <span class="overview-source">${group.all.length}${group.continued ? ", continued" : ""}</span>
         ${view.sort === "sensitive" && group.hint && !current ? `<span class="values-hint" title="A guess from the field name or the shape of its values">looks like ${escText(categoryById(rules, group.hint).label)}</span>` : ""}</label>${groupMark}</div></td></tr>`;
     }
     for (const v of group.values) {
@@ -936,11 +943,19 @@ function renderValuesList() {
   });
 
   const occurrences = matching.reduce((sum, v) => sum + v.count, 0);
+  const todo = matching.filter(v => !done(v)).length;
   $("valuesNote").innerHTML = `<p class="overview-note">${matching.length} unique value${matching.length === 1 ? "" : "s"}
-      (${occurrences} occurrences) in ${endpointOnly ? "this endpoint" : "all endpoints"}${matching.length > VALUES_LIMIT
-        ? `; the first ${VALUES_LIMIT} are shown, filter to narrow down` : ""}.
+      (${occurrences} occurrences) in ${endpointOnly ? "this endpoint" : "all endpoints"}: ${todo} still to review, ${matching.length - todo} marked.
       ${automaticSecrets ? `${automaticSecrets} value${automaticSecrets === 1 ? "" : "s"} in secret fields ${automaticSecrets === 1 ? "is" : "are"} not listed.` : ""}
       Marked values stay hidden; Hide values conceals the whole list.</p>`;
+  // Not part of the scrolling rows: it stays in view, so it is clear that there is more than what is shown
+  $("valuesPager").innerHTML = view.pageCount > 1
+    ? `<div class="values-pager" role="navigation" aria-label="Pages of values">
+        <span><strong>⚠ Page ${view.page + 1} of ${view.pageCount}</strong>: ${visible.length} of ${matching.length} values are listed here; the rest is on the other pages.</span>
+        <button class="btn btn-sm" data-values-page="-1"${view.page === 0 ? " disabled" : ""}>‹ Previous</button>
+        <button class="btn btn-sm" data-values-page="1"${view.page === view.pageCount - 1 ? " disabled" : ""}>Next ›</button>
+      </div>`
+    : "";
   // The rows scroll under the column titles; the list element stays, so the scroll position survives a re-render
   $("valuesList").innerHTML = visible.length
     ? `<table class="param-table values-table">
@@ -953,9 +968,9 @@ function renderValuesList() {
   updateValuesSelection();
 }
 
-/** Only rows that are listed can be marked, so the count and the action follow the shown rows. */
+/** Only values that match the filter can be marked, on every page, so the count and the action follow those. */
 function selectedValues() {
-  return valuesView.visible.filter(v => valuesView.selected.has(v.text));
+  return valuesView.matching.filter(v => valuesView.selected.has(v.text));
 }
 
 function updateValuesSelection() {
@@ -1006,6 +1021,10 @@ $detail.addEventListener("click", (e) => {
     valuesView.shown = !valuesView.shown;
     valuesView.revealed.clear(); // Hide values conceals everything again, clicked rows included
     renderValuesList();
+  } else if (e.target.closest("[data-values-page]")) {
+    valuesView.page += Number(e.target.closest("[data-values-page]").dataset.valuesPage);
+    renderValuesList();
+    $("valuesList").scrollTop = 0;
   } else if (e.target.closest("[data-values-reveal]")) {
     valuesView.revealed.add(valuesView.visible[Number(e.target.closest("[data-values-reveal]").dataset.valuesReveal)].text);
     renderValuesList();
@@ -1031,12 +1050,13 @@ $detail.addEventListener("change", (e) => {
   const target = e.target;
   if (target.matches("[data-values-group]")) {
     const group = valuesView.groups[Number(target.dataset.valuesGroup)];
-    setValuesSelected(group.values, target.checked);
+    setValuesSelected(group.all, target.checked);
   } else if (target.matches("[data-values-row]")) {
     setValuesSelected([valuesView.visible[Number(target.dataset.valuesRow)]], target.checked);
   } else if (target.dataset.values) {
     const name = target.dataset.values;
     valuesView[name] = target.type === "checkbox" ? target.checked : target.value;
+    valuesView.page = 0;
     if (name !== "filter") renderValuesList();
   }
 });
@@ -1052,6 +1072,7 @@ $detail.addEventListener("keydown", (e) => {
 $detail.addEventListener("input", (e) => {
   if (e.target.dataset.values !== "filter") return;
   valuesView.filter = e.target.value;
+  valuesView.page = 0;
   renderValuesList();
 });
 
@@ -1082,6 +1103,7 @@ function renderGlobalOverview() {
   if (state.detailTab !== "values") state.detailTab = "overview";
   if (valuesView.endpointKey !== null) {
     valuesView.endpointKey = null;
+    valuesView.page = 0;
     valuesView.selected.clear();
     valuesView.revealed.clear();
   }
@@ -1262,6 +1284,7 @@ function renderDetail(key) {
   closeSensitivePicker();
   if (valuesView.endpointKey !== key) {
     valuesView.endpointKey = key;
+    valuesView.page = 0;
     valuesView.selected.clear();
     valuesView.revealed.clear();
   }

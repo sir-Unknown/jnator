@@ -264,6 +264,9 @@
     .detail-panel[data-active-tab="values"] #detailSections { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
     .detail-panel[data-active-tab="values"] #valuesTab:not([hidden]) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin-bottom: 0; }
     .values-scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
+    #valuesPager { flex-shrink: 0; }
+    .values-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--warning); border-radius: 6px; background: rgba(255, 193, 7, 0.08); font-size: 11px; color: var(--text-primary); }
+    .values-pager span { flex: 1 1 280px; }
     .values-table th { position: sticky; top: 0; z-index: 1; background: var(--bg-primary); }
     .values-table td.values-text { font-family: var(--mono); overflow-wrap: anywhere; max-width: 340px; }
     .overview-source { color: var(--text-muted); font-size: 10px; }
