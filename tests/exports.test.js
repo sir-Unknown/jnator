@@ -352,7 +352,7 @@ test("absolute URLs keep their structure readable: static parts stay, data is ma
   const endpoints = capture([{ url: `${API}/u`, response: { avatar: url, path: "/just/a/path", mail: "mailto:jan@sample.example", text: "see https://cdn.example.test/x now", empty: "https://" } }]);
   const body = options => buildMaskedExamples(endpoints, options).examples[0].responseBody;
   assert.deepEqual(asJson(body({ rules })), {
-    avatar: "https://<str:4>:<secret>@cdn.example.test:8443/files/<str:36>/photo.png?size=<int>&sig=<str:16>&flag&email=<str:18:email>&access_token=<secret>#<str:4>",
+    avatar: "https://<str:4>:<secret>@cdn.example.test:8443/files/<uuid>/photo.png?size=<int>&sig=<str:16>&flag&email=<str:18:email>&access_token=<secret>#<str:4>",
     path: "<str:12>", mail: "<str:25>", text: "<str:34>", empty: "https://"
   });
   assert.equal(body({ urlStructure: false }).avatar, `<str:${url.length}>`);
@@ -540,6 +540,19 @@ test("compact arrays mask the representative with categories and keep rules and 
   assert.deepEqual(asJson(result), [
     JSON.parse('{"__proto__":"<str:2>","status":"OPEN","email":"<str:8:email>"}')
   ]);
+});
+
+test("UUIDs get a <uuid> marker, with the category appended; other 36-character text stays <str:36>", () => {
+  const id = "6F9619FF-8b86-d011-B42D-00c04fc964ff";
+  assert.equal(typeMarker(id), "<uuid>");
+  assert.equal(typeMarker(id.toLowerCase(), "id"), "<uuid:id>");
+  assert.equal(typeMarker(id, "secret"), "<secret>");
+  assert.equal(typeMarker(id, "keep"), id);
+  for (const notUuid of ["6f9619ff8b86d011b42d00c04fc964ff", "6f9619ff-8b86-d011-b42d-00c04fc964fg", "x6f9619ff-8b86-d011-b42d-00c04fc964ff", "6f9619ff-8b86-d011-b42d-00c04fc964ff "]) {
+    assert.equal(typeMarker(notUuid), `<str:${notUuid.length}>`, notUuid);
+  }
+  const endpoints = capture([{ url: `${API}/o`, response: { id, nested: [id], note: `id ${id}` } }]);
+  assert.deepEqual(asJson(buildMaskedExamples(endpoints).examples[0].responseBody), { id: "<uuid>", nested: ["<uuid>"], note: "<str:39>" });
 });
 
 test("type markers count characters, not UTF-16 units", () => {

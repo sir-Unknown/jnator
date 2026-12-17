@@ -78,6 +78,7 @@ All exports of the visible endpoints are in the **↓ Export** menu at the top r
 | Value | Marker |
 | --- | --- |
 | text of N characters | `<str:N>` |
+| UUID (`8-4-4-4-12` hex digits) | `<uuid>` |
 | integer | `<int>` |
 | decimal number | `<float>` |
 | boolean | `<bool>` |
@@ -155,7 +156,7 @@ Custom categories work like built-ins: they conceal values, appear in markers (f
 
 A URL such as `https://host/avatars/<id>/photo.png?size=64&token=…` is shown in the panel as clickable parts: click the host, a path segment, a parameter name or a parameter value to mark exactly that part (the picker opens on it); click anywhere else in the URL to mark the whole value. Each query or fragment parameter has its own line, so `&` lists read as a list; copying still gives the original JSON string. Parts you marked show as `••••••••` inside the URL, behind one eye for the whole URL. The picker also lists all parts (user name, password, host, port, path segments, parameter names and values, and the address of `mailto:`/`tel:` links), so a part can be chosen there too. A part mark applies to that exact text wherever it appears as a URL part or as a whole value; parts are compared percent-decoded and case-sensitive.
 
-In **masked examples**, a URL with `scheme://` keeps its structure by default (export option **Keep URL structure**): the host, static path segments and parameter names stay readable, as in the examples' own `url` fields, while ids, parameter values, user info and fragments are masked, for example `https://cdn.example.test/files/<str:36>/photo.png?size=<int>&token=<secret>#<str:3>`. Marks apply to every part, and parts you kept stay readable. Hosts and static paths are therefore visible unless you mark them; switch the option off to turn each URL into a single `<str:N>`. Paths and other URI forms (`/a/b`, `mailto:`) stay a single `<str:N>`, unless a part of them is marked: then every other part is masked by type.
+In **masked examples**, a URL with `scheme://` keeps its structure by default (export option **Keep URL structure**): the host, static path segments and parameter names stay readable, as in the examples' own `url` fields, while ids, parameter values, user info and fragments are masked, for example `https://cdn.example.test/files/<uuid>/photo.png?size=<int>&token=<secret>#<str:3>`. Marks apply to every part, and parts you kept stay readable. Hosts and static paths are therefore visible unless you mark them; switch the option off to turn each URL into a single `<str:N>`. Paths and other URI forms (`/a/b`, `mailto:`) stay a single `<str:N>`, unless a part of them is marked: then every other part is masked by type.
 
 Exact values and URL parts are real data, so they are session-only and are **not** written by **Export marks** and not read by **Import marks**; the exporter says so. They are listed under **Sensitive fields** with the value hidden behind an eye. OpenAPI contains no observed values, with two details: inferred `enum` codes that match a marked value are dropped, and `servers` keep the real hosts, because a spec needs working URLs.
 
