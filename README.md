@@ -13,8 +13,10 @@ There is no backend, no cloud sync, and no external dependency chain. Everything
 ## What It Does
 
 - Captures API requests and responses from the active DevTools session
-- Normalizes dynamic path segments into OpenAPI path parameters
-- Infers JSON Schemas from request and response bodies
+- Normalizes dynamic path segments into OpenAPI path parameters, including ids joined by underscores such as `/chats/18395_469526`
+- Infers JSON Schemas from request and response bodies, and the fields of form-urlencoded request bodies
+- Describes a page or a download, which has no schema, by its media type (`text/html`, `application/pdf`)
+- Lists each GraphQL operation as its own endpoint
 - Detects common authentication schemes such as Bearer, Basic, and API keys
 - Groups endpoints by server and method inside a DevTools panel
 - Lets you inspect captured traffic in detail
@@ -289,6 +291,12 @@ Jnator is local-first, but it is not a data-loss-prevention product. The extensi
 - Request bodies when present in captured traffic
 - Response bodies when available through DevTools `getContent()`
 - Authentication scheme type when it can be inferred
+
+**GraphQL.** A GraphQL API answers every operation on one URL, so grouping by method and path would merge unrelated operations into one schema where every field is optional. A JSON `POST` whose `query` is a GraphQL document therefore becomes one endpoint per operation, written as `/graphql#GetPupils` (the part after `#` only keeps the paths apart). The name is the `operationName`, else the name declared in the document, else the first field it selects, else `anonymous`. The operation shows in the API description as `x-graphql-operation` with its type, and its `operationId` ends in its name. Batches (a JSON array of operations) and operations sent in a URL are not split. A request that merely has a `query` property, such as a search box, is not GraphQL.
+
+**Requests without an answer.** A request that was blocked, cancelled or failed (status 0) is not captured: it has no response to describe, and `0` is not a status code OpenAPI accepts.
+
+**Pusher.** `stats.pusher.com` is Pusher's own telemetry and counts as public traffic. The auth endpoint and channels of the app that uses Pusher do not.
 
 ### What Appears In The UI
 

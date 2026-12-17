@@ -15,6 +15,14 @@ test("well-known public infrastructure is recognised by what it is, subdomains i
   assert.equal(publicDomainKind("HTTPS://FONTS.GOOGLEAPIS.COM:443"), "fonts and CDNs", "case and port do not matter");
 });
 
+test("Pusher's telemetry is public, an app's own Pusher traffic is not", () => {
+  assert.equal(publicDomainKind("https://stats.pusher.com"), "analytics and monitoring");
+  for (const server of ["https://pusher.com", "https://ws-eu.pusher.com", "https://sockjs.pusher.com", "https://app.pusher.example.test",
+    "https://stats.pusher.com.evil.example"]) {
+    assert.equal(publicDomainKind(server), null, server);
+  }
+});
+
 test("everything else stays visible, also look-alikes and a school's own site", () => {
   for (const server of ["https://api.example.test", "https://school.example", "https://notgstatic.com", "https://gstatic.com.evil.example",
     "https://sentry.io.example.test", "https://googleapis.com", "https://www.google.com", "", "not a url", "https://"]) {

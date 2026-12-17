@@ -13,7 +13,9 @@ import { inferSchema, mergeSchemas, detectStringFormat } from "./lib/schema-infe
 import { shouldCapture, sanitizeHeaders, detectAuth, detectQueryAuth } from "./lib/security-filters.js";
 import { generateSpec, validateSpec } from "./lib/openapi-generator.js";
 import { buildMaskedExamples, buildOriginals, createAnonymizer, parseRequestBody } from "./lib/masked-examples.js";
-import { urlParams, typedParamValue } from "./lib/form-params.js";
+import { urlParams, typedParamValue, parseFormFields } from "./lib/form-params.js";
+import { graphqlOperation } from "./lib/graphql.js";
+import { FORM_MEDIA, JSON_MEDIA, baseMediaType, describedResponseMedia } from "./lib/media-types.js";
 import { findValueMatches, forEachValue, markableBodies, MIN_VALUE_QUERY } from "./lib/value-search.js";
 import { urlTokens, urlParts, isAbsoluteUrl, PART_LABELS } from "./lib/url-parts.js";
 import { summarizePrivacy, overviewValues } from "./lib/privacy-overview.js";
@@ -179,7 +181,10 @@ function processEntry(harEntry, timestamp) {
   state.servers.set(baseUrl, (state.servers.get(baseUrl) || 0) + 1);
 
   const { normalized, params: pathParams } = normalizePath(url.pathname);
-  const key = `${method} ${normalized}`;
+  // A GraphQL API serves every operation on one URL; each operation is its own endpoint, "/graphql#GetPupils"
+  const operation = method === "post" ? graphqlOperation(req.postData?.text) : null;
+  const path = operation ? `${normalized}#${operation.name}` : normalized;
+  const key = `${method} ${path}`;
 
   const queryParams = parseQueryParams(req.queryString);
 
@@ -196,12 +201,14 @@ function processEntry(harEntry, timestamp) {
 
   if (!state.endpoints.has(key)) {
     state.endpoints.set(key, {
-      path: normalized,
+      path,
+      operation,
       method,
       baseUrl,
       pathParams,
       queryParams: [],
       requestSchema: null,
+      requestMediaType: null,
       responses: {},
       authScheme: auth ? { [auth.scheme || auth.name || "apiKey"]: auth } : null,
       hitCount: 0,
@@ -244,14 +251,19 @@ function processEntry(harEntry, timestamp) {
     }
   }
 
-  // Infer request body schema
+  // Infer request body schema: JSON, or a form's fields. An endpoint keeps the first kind it sees.
   if (req.postData?.text) {
-    try {
-      const schema = inferSchema(JSON.parse(req.postData.text));
-      endpoint.requestSchema = endpoint.requestSchema
-        ? mergeSchemas(endpoint.requestSchema, schema)
-        : schema;
-    } catch { /* non-JSON */ }
+    const sent = baseMediaType(req.postData.mimeType || req.headers?.find(h => h.name.toLowerCase() === "content-type")?.value);
+    const mediaType = sent === FORM_MEDIA ? FORM_MEDIA : JSON_MEDIA;
+    if (!endpoint.requestMediaType || endpoint.requestMediaType === mediaType) {
+      try {
+        const schema = inferSchema(mediaType === FORM_MEDIA ? parseFormFields(req.postData.text) : JSON.parse(req.postData.text));
+        endpoint.requestSchema = endpoint.requestSchema
+          ? mergeSchemas(endpoint.requestSchema, schema)
+          : schema;
+        endpoint.requestMediaType = mediaType;
+      } catch { /* neither JSON nor a form */ }
+    }
   }
 
   // Response schema + snapshot body (single async getContent call)
@@ -260,6 +272,8 @@ function processEntry(harEntry, timestamp) {
     endpoint.responses[status] = { schema: null, count: 0 };
   }
   endpoint.responses[status].count++;
+  endpoint.responses[status].mediaType ||= describedResponseMedia(
+    res.content?.mimeType || res.headers?.find(h => h.name.toLowerCase() === "content-type")?.value, res.status);
 
   harEntry.getContent?.((content) => {
     if (!content) return;
