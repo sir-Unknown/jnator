@@ -18,6 +18,7 @@ import { findValueMatches, forEachValue, markableBodies, MIN_VALUE_QUERY } from 
 import { urlTokens, urlParts, isAbsoluteUrl, PART_LABELS } from "./lib/url-parts.js";
 import { summarizePrivacy, overviewValues } from "./lib/privacy-overview.js";
 import { collectValues, groupValues, rankValues, paginate } from "./lib/value-inventory.js";
+import { collectDateFields } from "./lib/date-keys.js";
 import { summarizeAll } from "./lib/global-overview.js";
 import { importKind, importProblem, harEntriesFromOriginals } from "./lib/import-originals.js";
 import {
@@ -1006,12 +1007,12 @@ function applyValuesMark() {
 }
 
 /** Marking rebuilds the detail view; the list stays where the user is working. */
-function keepScroll(action) {
+function keepScroll(action, listId = "valuesList") {
   const outer = $detail.scrollTop;
-  const top = $("valuesList")?.scrollTop ?? 0;
+  const top = $(listId)?.scrollTop ?? 0;
   action();
   $detail.scrollTop = outer;
-  const list = $("valuesList"); // the rebuild made a new one
+  const list = $(listId); // the rebuild made a new one
   if (list) list.scrollTop = top;
 }
 
@@ -1076,6 +1077,147 @@ $detail.addEventListener("input", (e) => {
   renderValuesList();
 });
 
+// ─── Dates ────────────────────────────────────────────────────────
+// Dates are mostly harmless, but not a date of birth. One decision per field name: sensitive or not.
+
+/** Review state of the Dates tab, kept for the session. */
+const datesView = { scope: "all", filter: "", undecided: false, shown: true, fields: [] };
+
+function renderDatesTab() {
+  const view = datesView;
+  if (!state.selectedKey) view.scope = "all";
+  const scope = state.selectedKey
+    ? `<label>Scope <select data-dates="scope">${[["all", "All endpoints"], ["endpoint", "This endpoint"]].map(([value, label]) =>
+        `<option value="${value}"${value === view.scope ? " selected" : ""}>${label}</option>`).join("")}</select></label>` : "";
+  $("datesTab").innerHTML = `<div class="values-controls">
+      ${scope}
+      <input type="search" data-dates="filter" placeholder="Filter field names…" value="${escText(view.filter)}" aria-label="Filter field names">
+      <label><input type="checkbox" data-dates="undecided"${view.undecided ? " checked" : ""}> Only undecided</label>
+      <button class="btn btn-sm" data-dates-toggle></button>
+    </div>
+    <div class="values-controls" id="datesActions"></div>
+    <div id="datesNote"></div>
+    <div id="datesList" class="values-scroll"></div>`;
+  renderDatesList();
+}
+
+/** Category of a field name that is marked sensitive without a choice of kind. */
+const defaultDateCategory = (field) => field.birth ? "birthdate" : "date";
+const isSensitiveDecision = (field) => !!field.decision && field.decision !== "keep";
+
+function renderDatesList() {
+  const view = datesView;
+  const rules = state.sensitiveRules;
+  const endpointOnly = view.scope === "endpoint" && state.selectedKey;
+  const needle = view.filter.trim().toLowerCase();
+  // Kept, so that the number of a field in a handler is the row that was drawn
+  const fields = collectDateFields(state.endpoints, rules, { endpointKey: endpointOnly ? state.selectedKey : undefined }).fields
+    .filter(f => (!needle || f.key.toLowerCase().includes(needle)) && !(view.undecided && f.decision));
+  view.fields = fields;
+
+  const birthTodo = fields.filter(f => f.birth && !f.decision).length;
+  const otherTodo = fields.filter(f => !f.birth && !f.decision).length;
+  $("datesActions").innerHTML = `<button class="btn btn-primary btn-sm" data-dates-bulk="birth"${birthTodo ? "" : " disabled"}>Mark ${birthTodo} birth-related as ${escText(categoryById(rules, "birthdate").label)}</button>
+    <button class="btn btn-sm" data-dates-bulk="rest"${otherTodo ? "" : " disabled"}>Mark ${otherTodo} other undecided as Not sensitive</button>`;
+
+  let rows = "";
+  let tier = null;
+  let band = "";
+  let tiers = 0;
+  const spacer = `<tr class="values-spacer" aria-hidden="true"><td colspan="5"></td></tr>`;
+  fields.forEach((f, i) => {
+    if (f.birth !== tier) {
+      if (tier !== null) rows += spacer;
+      tier = f.birth;
+      band = tiers++ % 2 ? " values-band" : "";
+      rows += `<tr class="values-group${band}"><td colspan="5"><div class="values-group-head">${f.birth ? "Birth-related" : "Other date fields"}
+        <span class="overview-source">${fields.filter(x => x.birth === f.birth).length}</span></div></td></tr>`;
+    }
+    const sensitive = isSensitiveDecision(f);
+    const concealed = sensitive || !view.shown; // a field marked sensitive stays hidden
+    const examples = f.examples.map(text => concealed ? concealedTextHtml(text) : escText(text.length > 40 ? `${text.slice(0, 40)}…` : text)).join(", ");
+    rows += `<tr class="${band.trim()}">
+      <td><code>${escText(f.key)}</code></td>
+      <td class="overview-source">${f.formats.map(([name, n]) => `${escText(name)} ×${n}`).join(", ")}</td>
+      <td class="values-text">${examples}</td>
+      <td class="overview-source">${f.endpoints} endpoint${f.endpoints === 1 ? "" : "s"} · ×${f.count}</td>
+      <td><div class="date-decision">
+        <button class="btn btn-sm date-choice" data-dates-set="${i}" data-choice="sensitive" aria-pressed="${sensitive}">Sensitive</button>
+        <button class="btn btn-sm date-choice" data-dates-set="${i}" data-choice="keep" aria-pressed="${f.decision === "keep"}">Not sensitive</button>
+        ${catSelectHtml("datekey", sensitive ? f.decision : "", "Kind of data…", `data-index="${i}" aria-label="Kind of data for every ${escAttr(f.key)} field"`)}
+        ${f.decision ? `<button class="header-reveal" data-dates-remove="${i}" title="Remove the decision for every ${escAttr(f.key)} field" aria-label="Remove the decision for ${escAttr(f.key)}">✕</button>` : ""}
+      </div></td></tr>`;
+  });
+  if (tier !== null) rows += spacer;
+
+  const sensitiveCount = fields.filter(isSensitiveDecision).length;
+  const keepCount = fields.filter(f => f.decision === "keep").length;
+  $("datesNote").innerHTML = `<p class="overview-note">${fields.length} date field${fields.length === 1 ? "" : "s"} in ${endpointOnly ? "this endpoint" : "all endpoints"}:
+      ${fields.length - sensitiveCount - keepCount} undecided, ${sensitiveCount} sensitive, ${keepCount} not sensitive.
+      A decision applies to every field with that exact name, on all endpoints. <strong>Not sensitive</strong> keeps the real date in masked exports;
+      undecided dates stay type markers such as <code>&lt;date&gt;</code>. Fields of a date of birth come first.</p>`;
+  $("datesList").innerHTML = fields.length
+    ? `<table class="param-table values-table dates-table">
+      <tr><th>Field name</th><th>Found as</th><th>Example</th><th>Where</th><th>Decision</th></tr>${rows}</table>`
+    : `<p class="overview-note">${needle || view.undecided ? "No date fields match." : "No date fields found in the captured traffic yet."}</p>`;
+  const toggle = $detail.querySelector("[data-dates-toggle]");
+  toggle.textContent = view.shown ? "🙈 Hide values" : "👁 Show values";
+  toggle.setAttribute("aria-pressed", String(view.shown));
+}
+
+function applyDatesBulk(which) {
+  const rules = state.sensitiveRules;
+  const birth = which === "birth";
+  const targets = datesView.fields.filter(f => !f.decision && f.birth === birth);
+  if (targets.length === 0) return;
+  const id = birth ? "birthdate" : "keep";
+  for (const f of targets) setKeyRule(rules, f.key, id);
+  keepScroll(sensitiveRulesChanged, "datesList");
+  showToast(`Marked ${targets.length} date field${targets.length === 1 ? "" : "s"} as ${categoryById(rules, id).label}`);
+}
+
+$detail.addEventListener("click", (e) => {
+  if (!e.target.closest("#datesTab")) return;
+  const rules = state.sensitiveRules;
+  if (e.target.closest("[data-dates-toggle]")) {
+    datesView.shown = !datesView.shown;
+    renderDatesList();
+    return;
+  }
+  const bulk = e.target.closest("[data-dates-bulk]");
+  if (bulk) {
+    applyDatesBulk(bulk.dataset.datesBulk);
+    return;
+  }
+  const set = e.target.closest("[data-dates-set]");
+  if (set) {
+    const field = datesView.fields[Number(set.dataset.datesSet)];
+    if (set.dataset.choice === "keep") setKeyRule(rules, field.key, "keep");
+    else if (isSensitiveDecision(field)) return; // already sensitive: the chosen kind stays
+    else setKeyRule(rules, field.key, defaultDateCategory(field));
+    keepScroll(sensitiveRulesChanged, "datesList");
+    return;
+  }
+  const remove = e.target.closest("[data-dates-remove]");
+  if (remove) {
+    deleteKeyRule(rules, datesView.fields[Number(remove.dataset.datesRemove)].key);
+    keepScroll(sensitiveRulesChanged, "datesList");
+  }
+});
+
+$detail.addEventListener("change", (e) => {
+  const name = e.target.closest?.("#datesTab") && e.target.dataset.dates;
+  if (!name) return;
+  datesView[name] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+  if (name !== "filter") renderDatesList();
+});
+
+$detail.addEventListener("input", (e) => {
+  if (e.target.dataset.dates !== "filter") return;
+  datesView.filter = e.target.value;
+  renderDatesList();
+});
+
 // ─── All endpoints ───────────────────────────────────────────────
 
 let globalKeys = [];
@@ -1100,7 +1242,7 @@ function scheduleGlobalOverview() {
 function renderGlobalOverview() {
   if (state.selectedKey || state.endpoints.size === 0) return;
   closeSensitivePicker();
-  if (state.detailTab !== "values") state.detailTab = "overview";
+  if (state.detailTab !== "values" && state.detailTab !== "dates") state.detailTab = "overview";
   if (valuesView.endpointKey !== null) {
     valuesView.endpointKey = null;
     valuesView.page = 0;
@@ -1147,7 +1289,7 @@ function renderGlobalOverview() {
 
   $detail.innerHTML = `<div class="detail-header"><span class="detail-path">All endpoints</span></div>
   <div class="detail-tabs" role="tablist" aria-label="All endpoints">
-    ${[["overview", "Overview"], ["values", "Values"]].map(([tab, name]) =>
+    ${[["overview", "Overview"], ["values", "Values"], ["dates", "Dates"]].map(([tab, name]) =>
       `<button class="detail-tab" role="tab" id="detailTab_${tab}" data-detail-tab="${tab}" aria-controls="detailSections">${name}</button>`).join("")}
   </div>
   <div class="sens-hint" hidden></div>
@@ -1182,6 +1324,7 @@ function renderGlobalOverview() {
     ${marks ? `<table class="param-table">${marks}</table>` : `<p class="overview-note">No marks yet.</p>`}
   </div>
   <div class="detail-section" data-detail-tabs="values" id="valuesTab"></div>
+  <div class="detail-section" data-detail-tabs="dates" id="datesTab"></div>
   </div>`;
   bindDetailTabs();
   selectDetailTab(state.detailTab);
@@ -1297,7 +1440,7 @@ function renderDetail(key) {
     <button class="btn btn-send btn-sm" id="btnEditResend" title="Edit and resend this request" style="margin-left:auto">✎ Edit &amp; Resend</button>
   </div>
   <div class="detail-tabs" role="tablist" aria-label="Endpoint details">
-    ${[["overview", "Overview"], ["values", "Values"], ["headers", "Headers"], ["payload", "Payload"], ["response", "Response"], ["schema", "Schema"]].map(([tab, label]) =>
+    ${[["overview", "Overview"], ["values", "Values"], ["dates", "Dates"], ["headers", "Headers"], ["payload", "Payload"], ["response", "Response"], ["schema", "Schema"]].map(([tab, label]) =>
       `<button class="detail-tab" role="tab" id="detailTab_${tab}" data-detail-tab="${tab}" aria-controls="detailSections">${label}</button>`).join("")}
   </div>
   <div class="sens-hint">🏷 Click a value in the query parameters, request body or responses to mark it as sensitive and pick its kind.</div>
@@ -1305,7 +1448,8 @@ function renderDetail(key) {
   <p id="detailTabEmpty" hidden>No captured data for this tab.</p>`;
 
   html += renderOverview(ep, key);
-  html += `<div class="detail-section" data-detail-tabs="values" id="valuesTab"></div>`;
+  html += `<div class="detail-section" data-detail-tabs="values" id="valuesTab"></div>
+  <div class="detail-section" data-detail-tabs="dates" id="datesTab"></div>`;
 
   // Server
   html += `<div class="detail-section" data-detail-tabs="headers">
@@ -1796,7 +1940,7 @@ function selectDetailTab(tab) {
   const changed = state.detailTab !== tab;
   state.detailTab = tab;
   $detail.dataset.activeTab = tab;
-  $detail.querySelector(".sens-hint").hidden = tab === "overview" || tab === "values";
+  $detail.querySelector(".sens-hint").hidden = tab === "overview" || tab === "values" || tab === "dates";
   $detail.querySelectorAll(".detail-tab").forEach(button => {
     const active = button.dataset.detailTab === tab;
     button.setAttribute("aria-selected", String(active));
@@ -1822,6 +1966,7 @@ function selectDetailTab(tab) {
     $detail.scrollTop = 0;
   }
   if (tab === "values") renderValuesTab();
+  if (tab === "dates") renderDatesTab();
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -3117,6 +3262,12 @@ function openSelectMenu(button) {
       setKeyRule(state.sensitiveRules, group.key, id);
       keepScroll(sensitiveRulesChanged);
       showToast(`Marked every “${group.key}” field on all endpoints as ${categoryById(state.sensitiveRules, id).label}`);
+    },
+    datekey(id) {
+      const field = datesView.fields[index];
+      setKeyRule(state.sensitiveRules, field.key, id);
+      keepScroll(sensitiveRulesChanged, "datesList");
+      showToast(`Marked every “${field.key}” field on all endpoints as ${categoryById(state.sensitiveRules, id).label}`);
     },
     bulk(id) { valuesView.category = id; setCatSelect(button, id); },
     global(id) { globalPicks.category.set(button.dataset.name, id); setCatSelect(button, id); },

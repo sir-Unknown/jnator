@@ -259,10 +259,15 @@
     .values-table tr.values-band td { background: rgba(108, 180, 238, 0.07); }
     .values-table tr.values-spacer td { height: 14px; padding: 0; border: 0; background: transparent; }
     /* Values tab: everything above the rows stays; only the rows scroll, below the column titles */
-    .detail-panel[data-active-tab="values"] { display: flex; flex-direction: column; overflow: hidden; }
-    .detail-panel[data-active-tab="values"] > * { flex-shrink: 0; }
-    .detail-panel[data-active-tab="values"] #detailSections { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
-    .detail-panel[data-active-tab="values"] #valuesTab:not([hidden]) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin-bottom: 0; }
+    .detail-panel[data-active-tab="values"], .detail-panel[data-active-tab="dates"] { display: flex; flex-direction: column; overflow: hidden; }
+    .detail-panel[data-active-tab="values"] > *, .detail-panel[data-active-tab="dates"] > * { flex-shrink: 0; }
+    .detail-panel[data-active-tab="values"] #detailSections, .detail-panel[data-active-tab="dates"] #detailSections { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+    .detail-panel[data-active-tab="values"] #valuesTab:not([hidden]), .detail-panel[data-active-tab="dates"] #datesTab:not([hidden]) { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin-bottom: 0; }
+    .dates-table th, .dates-table td:nth-child(1), .dates-table td:nth-child(4) { white-space: nowrap; }
+    .date-decision { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 230px; }
+    .date-choice[aria-pressed="true"] { color: #141d35; font-weight: 700; }
+    .date-choice[data-choice="sensitive"][aria-pressed="true"] { background: var(--warning); border-color: var(--warning); }
+    .date-choice[data-choice="keep"][aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
     .values-scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
     #valuesPager { flex-shrink: 0; }
     .values-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--warning); border-radius: 6px; background: rgba(255, 193, 7, 0.08); font-size: 11px; color: var(--text-primary); }
