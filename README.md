@@ -46,7 +46,7 @@ All exports of the visible endpoints are in the **↓ Export** menu at the top r
 - no `example` values for parameters or body fields
 - nullable fields as `type: ["string", "null"]`; `required` lists the keys present in every sample, so optional fields stand out
 - array items merged over up to 50 items per response
-- `enum` for non-personal codes only: UPPER_SNAKE_CASE strings, and short code-like strings or integers under keys ending in `type`, `status`, `state`, `kind`, `category` and similar. Long values containing digits (16+ characters) are never enums, so a random OAuth `state` or token stays out
+- `enum` for non-personal codes only: UPPER_SNAKE_CASE strings, and short code-like strings or whole numbers up to 9999 under keys ending in `type`, `status`, `state`, `kind`, `category` and similar. Long values containing digits (16+ characters) are never enums, so a random OAuth `state` or token stays out
 - objects keyed by ids, dates or names become maps (`additionalProperties`), so those keys stay out of the document
 
 **Save Masked Responses** writes `jnator-<date>.masked.json`: per endpoint and status code, the latest captured request and response with the real structure and every value replaced by its type marker. Use them as test fixtures or to share what the API returns without sharing data.
@@ -68,7 +68,7 @@ All exports of the visible endpoints are in the **↓ Export** menu at the top r
         "email": "<str:17>",
         "avatar": null,
         "active": "<bool>",
-        "roles": [{ "type": "<int>", "organization": { "id": "<int>", "name": "<str:12>" } }]
+        "roles": [{ "type": 3, "organization": { "id": "<int>", "name": "<str:12>" } }]
       }
     }
   ]
@@ -84,13 +84,15 @@ All exports of the visible endpoints are in the **↓ Export** menu at the top r
 | IPv4, IPv6 address (RFC 791 / RFC 4291) | `<ipv4>`, `<ipv6>` |
 | JSON Web Token (RFC 7519) | `<jwt>` |
 | Base64, Base64url (RFC 4648) | `<base64:N>`, `<base64url:N>` |
-| integer | `<int>` |
+| integer | `<int>`, except a code (below) |
 | decimal number | `<float>` |
 | boolean | `<bool>` |
 | `null`, `""` | unchanged, like Home Assistant's redaction |
 | sensitive key (`password`, `token`, …) | `<secret>` |
 
 **Standard formats.** Text in a standard notation gets a marker that names the format instead of its length, so fixtures keep the shape: `jan@sample.example` becomes `<email>`, `2026-05-01T10:15:30Z` becomes `<datetime>`, `192.168.1.1` becomes `<ipv4>`. The formats reveal nothing about the value; the length of an e-mail address, date or address is dropped. Detection is strict on notation and a guess from shape alone: `mailto:` links, `256.1.1.1`, `2026-13-01` and a JWT without its signature part stay `<str:N>`. Base64 needs at least 16 characters, correct padding rules and either `=` padding or a mix of digits, lower and upper case (Base64url: 20 characters, a `-` or `_`, and the same mix), so plain words and hex hashes are not taken for it. It carries its length, as free text does. A category that only repeats the format is left out (`<email>` for an Email address mark), any other follows it (`<email:name>`, `<date:birthdate>`), and a link number comes first (`<ipv4#3:address>`). JWTs under fields such as `token` are still `<secret>`.
+
+**Codes stay readable.** A small whole number (up to 9999, negative too) under a key that ends in `type`, `status`, `state`, `kind`, `category`, `visibility`, `level`, `priority`, `role`, `method`, `language`, `locale` or `currency` is a code from a fixed set, not data about a person: `roleType: 3` stays `3`, as does `status: 2` or `listType: 0`. That is what a model or a test needs to know which codes exist, and the API description lists the same codes. Larger numbers (a timestamp under `level`), decimals, text, and every other number are still masked, as are values of keys you marked: a mark on the key or the field wins, and **Not sensitive** keeps any value. In query strings and forms the same applies when the text is exactly that whole number. Text codes such as `"ADMIN"` stay masked in examples; mark the key **Not sensitive** to keep them.
 
 **Linking equal ids.** Identifiers get a number after the type, per distinct value within one masked file: `<uuid#1>`, `<int#2>`, `<str:8#3>`. The same id therefore shows as the same marker wherever it occurs (response bodies, request bodies, forms, query strings, the example `url` and URLs inside values), so records can be mapped to each other without revealing the id. Linked are UUIDs (any case), values of identifier fields (`id`, `userId`, `user_id`, `userID`, `uuid`, `guid`; not words that merely end in "id", such as `valid`), values marked with the **Identifier** category, and dynamic id or UUID path segments. `5` and `"5"` are the same id; a category follows the number (`<int#2:id>`). Everything else, such as ages, counts and names, stays unlinked. Numbers are handed out in file order, are only valid within that file, and cannot be turned back into the id. Linking shows which values are equal (and how often ids repeat), so switch **Link equal ids** off in **↓ Export** if even that is too much.
 

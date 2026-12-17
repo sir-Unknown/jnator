@@ -115,7 +115,7 @@ test("masked examples replace values by type markers and keep null and empty str
   assert.deepEqual(asJson(userExample.responseBody), {
     id: "<int>", displayName: "<str:10>", email: "<email>", password: "<secret>",
     ratio: "<float>", active: "<bool>", avatar: null, nickname: "",
-    roles: [{ type: "<int>", organization: { id: "<int>", name: "<str:12>" } }],
+    roles: [{ type: 3, organization: { id: "<int>", name: "<str:12>" } }],
     attendance: { "<date>": "<str:7>" }
   });
 
@@ -626,6 +626,45 @@ test("identifier field names are recognised by their notation, not by a trailing
   const { isIdentifierKey } = await import("../lib/security-filters.js");
   for (const key of ["id", "ID", "Id", "userId", "user_id", "user-id", "userID", "uuid", "orderUuid", "guid"]) assert.ok(isIdentifierKey(key), key);
   for (const key of ["valid", "paid", "android", "width", "identifier", "idea", "bid", "grid", "", "Idle"]) assert.ok(!isIdentifierKey(key), key);
+});
+
+test("small integers under code-like keys stay readable in masked examples; other numbers stay masked", () => {
+  const response = {
+    roleType: 3, status: -1, listType: 0, connectionRoleType: 12, type: 9999, nested: { filterType: 2 },
+    items: [{ status: 1 }, { status: 2 }], statuses: [1],
+    level: 1700000000, kind: 10000, category: 2.5, count: 7, typeName: 4, age: 9, state: "OPEN", role: "ADMIN"
+  };
+  const endpoints = capture([{ url: `${API}/records?type=2&status=10000&count=7&limit=3&kind=007&category=-1`, response }]);
+  const example = buildMaskedExamples(endpoints).examples[0];
+  assert.deepEqual(asJson(example.responseBody), {
+    roleType: 3, status: -1, listType: 0, connectionRoleType: 12, type: 9999, nested: { filterType: 2 },
+    items: [{ status: 1 }, { status: 2 }], statuses: ["<int>"],
+    level: "<int>", kind: "<int>", category: "<float>", count: "<int>", typeName: "<int>", age: "<int>",
+    state: "<str:4>", role: "<str:5>"
+  });
+  assert.deepEqual(asJson(example.query), { type: "2", status: "<int>", count: "<int>", limit: "<int>", kind: "<int>", category: "-1" },
+    "query values follow the same rule, and only when the text is that whole number");
+});
+
+test("a mark on a code-like key still wins over its readable integers", () => {
+  const endpoints = capture([{ url: `${API}/records`, response: { roleType: 3, status: 2, type: 1 } }]);
+  const rules = emptyRules();
+  setKeyRule(rules, "roleType", "text");
+  setKeyRule(rules, "status", "keep");
+  setFieldRule(rules, "response", "get /records", "type", "secret");
+  assert.deepEqual(asJson(buildMaskedExamples(endpoints, { rules }).examples[0].responseBody),
+    { roleType: "<int:text>", status: 2, type: "<secret>" });
+});
+
+test("only a small whole number is a code: a large one never becomes an enum in the API description", () => {
+  const endpoints = capture([{ url: `${API}/records`, response: { roleType: 3, status: 1700000000, level: 10000, kind: 9999, name: "Jan" } }]);
+  const spec = generateSpec({ endpoints, servers: { [API]: 1 }, securitySchemes: {} });
+  const props = spec.paths["/records"].get.responses["200"].content["application/json"].schema.properties;
+  assert.deepEqual(props.roleType.enum, [3]);
+  assert.deepEqual(props.kind.enum, [9999]);
+  assert.equal(props.status.enum, undefined, "a timestamp under 'status' is not a code");
+  assert.equal(props.level.enum, undefined);
+  assert.equal(props.name.enum, undefined);
 });
 
 test("type markers count characters, not UTF-16 units", () => {
