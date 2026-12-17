@@ -533,7 +533,9 @@
     .json-tree .jv[data-scope="part"]::after { background: transparent; color: var(--warning); outline: 1px dashed var(--warning); }
     .json-tree .jv[data-cat="keep"] { background: none; text-decoration: none; }
     .json-tree .jv[data-cat="keep"]::after { background: var(--accent); }
-    [data-concealed="true"] { color: var(--text-muted); }
+    [data-concealed="true"] { color: var(--text-muted); cursor: pointer; }
+    .header-masked, .values-hidden { cursor: pointer; }
+    .values-hidden:hover, .header-masked:hover { text-decoration: underline dotted; }
     .value-reveal { font-family: var(--sans); }
     .resp-copy {
       margin-left: auto; padding: 2px 8px; font-size: 9px; font-family: var(--mono); cursor: pointer;

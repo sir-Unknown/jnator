@@ -880,7 +880,8 @@ function renderOverview(ep, endpointKey) {
 /** Review state of the Values tab, kept for the session. The values are shown: the tab exists to pick the sensitive ones. */
 const valuesView = {
   scope: "all", group: "field", filter: "", unmarked: false, splitUrls: false, category: "",
-  shown: true, selected: new Set(), endpointKey: null, visible: []
+  shown: true, selected: new Set(), endpointKey: null, visible: [],
+  revealed: new Set() // texts shown by a click on their bullets while hidden or marked; reset with the tab
 };
 const VALUES_LIMIT = 500;
 
@@ -958,8 +959,10 @@ function renderValuesList() {
       const i = index.get(v);
       const partial = v.exact ? null : partMaskedUrl(v.text); // a URL with marked parts keeps them hidden
       const display = partial ? partial.masked : v.text;
-      const shownText = view.shown && !done(v) ? escText(display.length > 160 ? `${display.slice(0, 160)}…` : display)
-        : `${partBullets(v.text)} <span class="overview-source">(${[...v.text].length})</span>`;
+      const clip = (text) => escText(text.length > 160 ? `${text.slice(0, 160)}…` : text);
+      const shownText = view.revealed.has(v.text) ? clip(v.text)
+        : view.shown && !done(v) ? clip(display)
+        : `<span class="values-hidden" data-values-reveal="${i}" role="button" tabindex="0" title="${REVEAL_HINT}">${partBullets(v.text)}</span> <span class="overview-source">(${[...v.text].length})</span>`;
       const status = v.ruled ? `${v.ruled === v.count ? "marked" : `${v.ruled} of ${v.count} marked`} by field`
         : partial ? `${escText(partial.label)} (URL part)` : "";
       const marked = `${status ? `<span class="overview-source">${status}</span> ` : ""}<select class="values-row-category" data-values-row-category="${i}"
@@ -1043,6 +1046,10 @@ $detail.addEventListener("click", (e) => {
   if (!e.target.closest("#valuesTab")) return;
   if (e.target.closest("[data-values-toggle]")) {
     valuesView.shown = !valuesView.shown;
+    valuesView.revealed.clear(); // Hide values conceals everything again, clicked rows included
+    renderValuesList();
+  } else if (e.target.closest("[data-values-reveal]")) {
+    valuesView.revealed.add(valuesView.visible[Number(e.target.closest("[data-values-reveal]").dataset.valuesReveal)].text);
     renderValuesList();
   } else if (e.target.closest("[data-values-apply]")) {
     applyValuesMark();
@@ -1092,6 +1099,14 @@ $detail.addEventListener("change", (e) => {
   }
 });
 
+$detail.addEventListener("keydown", (e) => {
+  const hidden = e.target.closest?.("[data-values-reveal]");
+  if (!hidden || (e.key !== "Enter" && e.key !== " ")) return;
+  e.preventDefault();
+  valuesView.revealed.add(valuesView.visible[Number(hidden.dataset.valuesReveal)].text);
+  renderValuesList();
+});
+
 $detail.addEventListener("input", (e) => {
   if (e.target.dataset.values !== "filter") return;
   valuesView.filter = e.target.value;
@@ -1134,6 +1149,7 @@ function renderGlobalOverview() {
   if (valuesView.endpointKey !== null) {
     valuesView.endpointKey = null;
     valuesView.selected.clear();
+    valuesView.revealed.clear();
   }
   const rules = state.sensitiveRules;
   const report = summarizeAll(state.endpoints, rules);
@@ -1305,6 +1321,7 @@ function renderDetail(key) {
   if (valuesView.endpointKey !== key) {
     valuesView.endpointKey = key;
     valuesView.selected.clear();
+    valuesView.revealed.clear();
   }
   const latestSnap = ep.snapshots[ep.snapshots.length - 1];
 
@@ -1835,6 +1852,7 @@ function selectDetailTab(tab) {
   $detail.querySelectorAll(`.resp-tab[data-view="${tab === "schema" ? "schema" : "body"}"]`).forEach(button => button.click());
   if (changed) {
     hideOverviewValues();
+    valuesView.revealed.clear();
     concealValues($detail);
     $detail.scrollTop = 0;
   }
@@ -2740,7 +2758,7 @@ function renderHeaders(snap) {
 
 function headerValueHtml(header) {
   return SENSITIVE_HEADER_NAMES.has(header.name.toLowerCase())
-    ? `<span class="header-masked">${escHtml(maskValue(header.value))}</span>
+    ? `<span class="header-masked" title="${REVEAL_HINT}">${escHtml(maskValue(header.value))}</span>
        <span class="header-real" hidden>${escHtml(header.value)}</span>
        <button class="header-reveal" data-reveal-header aria-pressed="false" title="Reveal value">👁</button>`
     : escHtml(header.value);
@@ -2753,13 +2771,15 @@ const escText = (s) => String(s).replace(/[&<>"']/g, c => ESC_CHARS[c]);
 
 const HIDDEN_VALUE = "••••••••";
 
+const REVEAL_HINT = "Click to show the value";
+
 function revealButtonHtml() {
   return `<button class="header-reveal value-reveal" data-reveal-value aria-pressed="false" aria-label="Show sensitive value" title="Show sensitive value">👁</button>`;
 }
 
 /** Conceal a textual occurrence outside a markable JSON tree (URL or search result). */
 function concealedTextHtml(text) {
-  return `<span class="concealed-text" data-value="${escText(text)}" data-mask="${HIDDEN_VALUE}" data-concealed="true">${HIDDEN_VALUE}</span>${revealButtonHtml()}`;
+  return `<span class="concealed-text" data-value="${escText(text)}" data-mask="${HIDDEN_VALUE}" data-concealed="true" title="${REVEAL_HINT}">${HIDDEN_VALUE}</span>${revealButtonHtml()}`;
 }
 
 function hasValueRules() {
@@ -2805,6 +2825,8 @@ function setValueConcealed(span, concealed) {
   } else {
     span.textContent = concealed ? span.dataset.mask : span.dataset.value;
   }
+  if (concealed) span.title = REVEAL_HINT;
+  else span.removeAttribute("title");
   const button = span.nextElementSibling;
   button.textContent = concealed ? "👁" : "🙈";
   const label = concealed ? "Show sensitive value" : "Hide sensitive value";
@@ -2899,7 +2921,7 @@ function jsonTreeHtml(value, path, key, indent, fieldRules) {
     const text = JSON.stringify(value);
     const mask = JSON.stringify(partial ? partial.masked : HIDDEN_VALUE);
     const privateAttrs = concealed
-      ? ` data-value="${escText(text)}" data-mask="${escText(mask)}" data-concealed="true"` : "";
+      ? ` data-value="${escText(text)}" data-mask="${escText(mask)}" data-concealed="true" title="${REVEAL_HINT}"` : "";
     return `<span class="jv jv-${type}" data-path="${escText(path)}" data-key="${escText(key)}"${mark}${privateAttrs}>${escText(concealed ? mask : text)}</span>${concealed ? revealButtonHtml() : ""}`;
   }
 
@@ -3263,7 +3285,8 @@ $detail.addEventListener("click", (e) => {
     showOverviewValue(index, overviewValueStates.get(index).position + Number(overviewPage.dataset.overviewPage));
     return;
   }
-  const reveal = e.target.closest("[data-reveal-header]");
+  // The masked header text itself shows the value, like the eye button does
+  const reveal = e.target.closest("[data-reveal-header]") || e.target.closest(".header-masked")?.closest("td")?.querySelector("[data-reveal-header]");
   if (reveal) {
     const cell = reveal.closest("td");
     const real = cell.querySelector(".header-real");
@@ -3319,6 +3342,15 @@ document.addEventListener("click", (e) => {
       closeSensitivePicker();
       selectDetailTab(field.where === "response" ? "response" : "payload");
     }
+    return;
+  }
+  // Hidden stars show the value on a click. A URL with some parts hidden reveals only from a hidden part,
+  // so a visible part still opens the picker; a shown value opens the picker as before.
+  const hidden = e.target.closest('[data-concealed="true"]');
+  if (hidden && !e.target.closest("#sensitivePicker") && (!hidden.classList.contains("jv-url") || e.target.closest(".jvp[data-real]"))) {
+    setValueConcealed(hidden, false);
+    closeSensitivePicker();
+    refreshValueSearch(hidden);
     return;
   }
   const valueSpan = e.target.closest(".json-tree .jv");
