@@ -23,7 +23,7 @@ import { importKind, importProblem, harEntriesFromOriginals } from "./lib/import
 import {
   BODY_KINDS, categoriesFor, categoryById, addCategory, childPath, itemPath, emptyRules, mergeRules, ruleFor,
   fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker, annotateSchema,
-  valueKey, setValueRule, deleteValueRule, exportableRules, hasExportableRules
+  valueKey, setValueRule, deleteValueRule, exportableRules, hasExportableRules, categoryColor
 } from "./lib/sensitive-categories.js";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -501,26 +501,17 @@ function openMarkDialog() {
       <td><span class="method-badge ${m.method}">${m.method.toUpperCase()}</span> ${escText(m.endpointPath)}</td>
       <td>${m.where}: ${escText(m.path || "(root)")}</td>
       <td class="mark-sample">${rule && rule.id !== "keep" ? concealedTextHtml(m.sample) : highlight(m.sample)}${m.count > 1 ? ` <span class="mark-count">×${m.count}</span>` : ""}</td>
-      <td>${rule ? escText(categoryById(state.sensitiveRules, rule.id).label) : ""}</td>
+      <td>${rule ? catChipHtml(rule.id) : ""}</td>
     </tr>`;
   });
-
-  const options = categoriesFor(state.sensitiveRules).map(c =>
-    `<option value="${c.id}"${c.id === suggested ? " selected" : ""}>${escText(c.label)}</option>`).join("");
 
   $markOverlay.innerHTML = `<div class="mark-dialog" role="dialog" aria-label="Mark values">
     <div class="mark-dialog-title">Mark values containing “${escText(q)}”</div>
     <div class="mark-dialog-controls">
-      <label>Kind of data
-        <select id="markCategory">
-          <option value="" disabled${suggested ? "" : " selected"}>Choose…</option>${options}
-        </select>
-      </label>
-      <button class="btn btn-sm" data-mark-action="add-category">Add category…</button>
+      <span>Kind of data ${catSelectHtml("mark", suggested, "Choose…", 'id="markCategory"')}</span>
       <label class="mark-scope"><input type="checkbox" id="markKeyScope">
         Every field with the same name, on all endpoints</label>
     </div>
-    ${categoryFormHtml("bulk")}
     <div class="mark-dialog-list">
       <table class="insp-header-table">
         <tr><th><input type="checkbox" id="markAll" checked title="Select all"></th><th>Endpoint</th><th>Field</th><th>Value</th><th>Marked as</th></tr>
@@ -541,7 +532,7 @@ function closeMarkDialog() {
 }
 
 function applyMarkDialog() {
-  const category = $("markCategory").value;
+  const category = $("markCategory").dataset.current;
   if (!category) {
     showToast("Choose a kind of data first");
     return;
@@ -577,26 +568,6 @@ $markOverlay.addEventListener("click", (e) => {
   const action = e.target.closest("[data-mark-action]")?.dataset.markAction;
   if (action === "cancel") closeMarkDialog();
   if (action === "apply") applyMarkDialog();
-  if (action === "add-category") {
-    const form = $markOverlay.querySelector("[data-category-form]");
-    form.hidden = false;
-    form.elements.categoryName.focus();
-  }
-});
-
-$markOverlay.addEventListener("submit", (e) => {
-  const form = e.target.closest("[data-category-form]");
-  if (!form) return;
-  e.preventDefault();
-  const category = categoryFromForm(form);
-  if (!category) return;
-  const select = $("markCategory");
-  if (![...select.options].some(option => option.value === category.id)) {
-    select.add(new Option(category.label, category.id));
-  }
-  select.value = category.id;
-  form.hidden = true;
-  form.reset();
 });
 
 document.addEventListener("keydown", (e) => {
@@ -840,7 +811,7 @@ function renderOverview(ep, endpointKey) {
     ${rows.map((row, i) => `<tr>
       <td><span class="overview-source">${row.where}</span> ${escText(row.path || "(root)")}
         ${row.count > 1 ? `<span class="overview-source">×${row.count}</span>` : ""}</td>
-      <td>${escText(categoryById(state.sensitiveRules, row.categoryId).label)}
+      <td>${catChipHtml(row.categoryId)}
         ${row.source === "automatic" ? `<span class="overview-source">automatic</span>` : ""}
         ${row.valueKey !== undefined ? `<span class="overview-source">exact value</span>` : ""}</td>
       <td><code>${escText(row.marker === "" ? '""' : String(row.marker))}</code>
@@ -890,9 +861,6 @@ function renderValuesTab() {
   const select = (name, current, options) =>
     `<select data-values="${name}">${options.map(([value, label]) =>
       `<option value="${value}"${value === current ? " selected" : ""}>${label}</option>`).join("")}</select>`;
-  const categories = categoriesFor(state.sensitiveRules).map(c =>
-    `<option value="${c.id}"${c.id === view.category ? " selected" : ""}>${escText(c.label)}</option>`).join("");
-
   $("valuesTab").innerHTML = `<div class="values-controls">
       ${state.selectedKey ? `<label>Scope ${select("scope", view.scope, [["all", "All endpoints"], ["endpoint", "This endpoint"]])}</label>` : ""}
       <label>Group by ${select("group", view.group, [["field", "Field name"], ["type", "Type of value"], ["none", "None"]])}</label>
@@ -902,13 +870,10 @@ function renderValuesTab() {
       <button class="btn btn-sm" data-values-toggle></button>
     </div>
     <div class="values-controls">
-      <label>Kind of data <select id="valuesCategory" data-values="category">
-        <option value=""${view.category ? "" : " selected"} disabled>Choose…</option>${categories}</select></label>
-      <button class="btn btn-sm" data-values-addcat>Add category…</button>
+      <span>Kind of data ${catSelectHtml("bulk", view.category, "Choose…", 'id="valuesCategory"')}</span>
       <button class="btn btn-primary btn-sm" data-values-apply>Mark selected everywhere</button>
       <span class="overview-source" id="valuesSelected" role="status"></span>
     </div>
-    ${categoryFormHtml("values")}
     <div id="valuesNote"></div>
     <div id="valuesList" class="values-scroll"></div>`;
   renderValuesList();
@@ -928,16 +893,6 @@ function renderValuesList() {
   view.visible = visible;
   const index = new Map(visible.map((v, i) => [v, i]));
   const done = v => v.exact || v.ruled === v.count; // marked everywhere it occurs: stays hidden
-  // One choice per row, so a single value can be marked where it is listed
-  const optionsFor = new Map();
-  const rowOptions = (current) => {
-    if (!optionsFor.has(current ?? "")) {
-      optionsFor.set(current ?? "", `<option value=""${current ? "" : " selected"} disabled>Mark as…</option>${categoriesFor(rules).map(c =>
-        `<option value="${c.id}"${c.id === current ? " selected" : ""}>${escText(c.label)}</option>`).join("")}`);
-    }
-    return optionsFor.get(current ?? "");
-  };
-
   let rows = "";
   groupValues(visible, view.group).forEach((group, g) => {
     // Alternating groups get a light background, and a blank line follows each group
@@ -946,10 +901,8 @@ function renderValuesList() {
       const all = group.values.every(v => view.selected.has(v.text));
       const current = group.key ? rules.keys[group.key] : undefined;
       const groupMark = group.key
-        ? `<span class="values-group-mark"><select class="values-row-category" data-values-group-category="${g}"
-            title="Mark every &quot;${escAttr(group.key)}&quot; field on all endpoints" aria-label="Kind of data for every ${escAttr(group.key)} field">
-            <option value=""${current ? "" : " selected"} disabled>Mark all “${escText(group.key)}” as…</option>${categoriesFor(rules).map(c =>
-              `<option value="${c.id}"${c.id === current ? " selected" : ""}>${escText(c.label)}</option>`).join("")}</select>${current
+        ? `<span class="values-group-mark">${catSelectHtml("group", current, `Mark all “${group.key}” as…`,
+            `data-index="${g}" title="Mark every &quot;${escAttr(group.key)}&quot; field on all endpoints" aria-label="Kind of data for every ${escAttr(group.key)} field"`)}${current
             ? ` <button class="header-reveal" data-values-group-remove="${g}" title="Remove the mark for every ${escAttr(group.key)} field">✕</button>` : ""}</span>`
         : "";
       rows += `<tr class="values-group${band}"><td colspan="6"><div class="values-group-head"><label><input type="checkbox" data-values-group="${g}"${all ? " checked" : ""}>
@@ -965,8 +918,8 @@ function renderValuesList() {
         : `<span class="values-hidden" data-values-reveal="${i}" role="button" tabindex="0" title="${REVEAL_HINT}">${partBullets(v.text)}</span> <span class="overview-source">(${[...v.text].length})</span>`;
       const status = v.ruled ? `${v.ruled === v.count ? "marked" : `${v.ruled} of ${v.count} marked`} by field`
         : partial ? `${escText(partial.label)} (URL part)` : "";
-      const marked = `${status ? `<span class="overview-source">${status}</span> ` : ""}<select class="values-row-category" data-values-row-category="${i}"
-        aria-label="Kind of data for this value">${rowOptions(v.exact)}</select>${v.exact
+      const marked = `${status ? `<span class="overview-source">${status}</span> ` : ""}${catSelectHtml("row", v.exact, "Mark as…",
+        `data-index="${i}" aria-label="Kind of data for this value"`)}${v.exact
           ? ` <button class="header-reveal" data-values-remove="${i}" title="Remove mark">✕</button>` : ""}`;
       rows += `<tr class="${band.trim()}">
         <td><input type="checkbox" data-values-row="${i}"${view.selected.has(v.text) ? " checked" : ""} aria-label="Select value"></td>
@@ -1053,10 +1006,6 @@ $detail.addEventListener("click", (e) => {
     renderValuesList();
   } else if (e.target.closest("[data-values-apply]")) {
     applyValuesMark();
-  } else if (e.target.closest("[data-values-addcat]")) {
-    const form = $detail.querySelector('[data-category-form="values"]');
-    form.hidden = false;
-    form.elements.categoryName.focus();
   } else {
     const groupRemove = e.target.closest("[data-values-group-remove]");
     if (groupRemove) {
@@ -1075,23 +1024,11 @@ $detail.addEventListener("click", (e) => {
 $detail.addEventListener("change", (e) => {
   if (!e.target.closest("#valuesTab")) return;
   const target = e.target;
-  if (target.matches("[data-values-group-category]")) {
-    const group = groupValues(valuesView.visible, valuesView.group)[Number(target.dataset.valuesGroupCategory)];
-    setKeyRule(state.sensitiveRules, group.key, target.value);
-    keepScroll(sensitiveRulesChanged);
-    showToast(`Marked every “${group.key}” field on all endpoints as ${categoryById(state.sensitiveRules, target.value).label}`);
-  } else if (target.matches("[data-values-row-category]")) {
-    const value = valuesView.visible[Number(target.dataset.valuesRowCategory)];
-    setValueRule(state.sensitiveRules, value.text, target.value);
-    keepScroll(sensitiveRulesChanged);
-    showToast(`Marked this value everywhere as ${categoryById(state.sensitiveRules, target.value).label}`);
-  } else if (target.matches("[data-values-group]")) {
+  if (target.matches("[data-values-group]")) {
     const group = groupValues(valuesView.visible, valuesView.group)[Number(target.dataset.valuesGroup)];
     setValuesSelected(group.values, target.checked);
   } else if (target.matches("[data-values-row]")) {
     setValuesSelected([valuesView.visible[Number(target.dataset.valuesRow)]], target.checked);
-  } else if (target.dataset.values === "category") {
-    valuesView.category = target.value;
   } else if (target.dataset.values) {
     const name = target.dataset.values;
     valuesView[name] = target.type === "checkbox" ? target.checked : target.value;
@@ -1113,20 +1050,12 @@ $detail.addEventListener("input", (e) => {
   renderValuesList();
 });
 
-$detail.addEventListener("submit", (e) => {
-  const form = e.target.closest('[data-category-form="values"]');
-  if (!form) return;
-  e.preventDefault();
-  const category = categoryFromForm(form);
-  if (!category) return;
-  valuesView.category = category.id;
-  renderValuesTab();
-});
-
 // ─── All endpoints ───────────────────────────────────────────────
 
 let globalKeys = [];
 let _globalTimer = null;
+/** What the user ticked and chose in the field-name rows; kept when the view refreshes while captures arrive. */
+const globalPicks = { checked: new Set(), category: new Map() };
 
 /** Refresh the all-endpoints view at most every 400 ms while captures arrive, and never while the user types in it. */
 function scheduleGlobalOverview() {
@@ -1156,14 +1085,12 @@ function renderGlobalOverview() {
   const t = report.totals;
   const unique = collectValues(state.endpoints, rules).values.length;
   globalKeys = report.keys.slice(0, 100);
-  const label = (id) => escText(categoryById(rules, id).label);
-  const options = (current) => categoriesFor(rules).map(c =>
-    `<option value="${c.id}"${c.id === current ? " selected" : ""}>${escText(c.label)}</option>`).join("");
+  const label = (id) => catChipHtml(id);
 
   const keyRows = globalKeys.map((k, i) => `<tr>
-    <td><input type="checkbox" data-global-key="${i}" aria-label="Select ${escText(k.key)}"></td>
+    <td><input type="checkbox" data-global-key="${i}" data-name="${escAttr(k.key)}"${globalPicks.checked.has(k.key) ? " checked" : ""} aria-label="Select ${escText(k.key)}"></td>
     <td><code>${escText(k.key)}</code></td>
-    <td><select data-global-category="${i}" aria-label="Kind of data for ${escText(k.key)}">${options(k.categoryId)}</select></td>
+    <td>${catSelectHtml("global", globalPicks.category.get(k.key) || k.categoryId, "Choose…", `data-global-category="${i}" data-name="${escAttr(k.key)}" aria-label="Kind of data for ${escAttr(k.key)}"`)}</td>
     <td>${k.endpoints} endpoint${k.endpoints === 1 ? "" : "s"}</td><td>×${k.count}</td></tr>`).join("");
 
   const attention = report.endpoints.filter(e => e.suggestions || e.automatic || e.marked).slice(0, 30)
@@ -1241,7 +1168,9 @@ function applyGlobalKeys() {
   }
   for (const box of chosen) {
     const i = Number(box.dataset.globalKey);
-    setKeyRule(state.sensitiveRules, globalKeys[i].key, $detail.querySelector(`[data-global-category="${i}"]`).value);
+    setKeyRule(state.sensitiveRules, globalKeys[i].key, $detail.querySelector(`[data-global-category="${i}"]`).dataset.current);
+    globalPicks.checked.delete(globalKeys[i].key);
+    globalPicks.category.delete(globalKeys[i].key);
   }
   sensitiveRulesChanged();
   showToast(`Marked ${chosen.length} field name${chosen.length === 1 ? "" : "s"} everywhere`);
@@ -1267,8 +1196,16 @@ $detail.addEventListener("keydown", (e) => {
 });
 
 $detail.addEventListener("change", (e) => {
-  if (!e.target.matches("[data-global-all]")) return;
-  $detail.querySelectorAll("[data-global-key]").forEach(box => { box.checked = e.target.checked; });
+  if (e.target.matches("[data-global-all]")) {
+    $detail.querySelectorAll("[data-global-key]").forEach(box => {
+      box.checked = e.target.checked;
+      if (box.checked) globalPicks.checked.add(box.dataset.name);
+      else globalPicks.checked.delete(box.dataset.name);
+    });
+  } else if (e.target.matches("[data-global-key]")) {
+    if (e.target.checked) globalPicks.checked.add(e.target.dataset.name);
+    else globalPicks.checked.delete(e.target.dataset.name);
+  }
 });
 
 function hideOverviewValue(index) {
@@ -2253,6 +2190,8 @@ function importOriginals(doc) {
 }
 
 $("btnClear").addEventListener("click", () => {
+  globalPicks.checked.clear();
+  globalPicks.category.clear();
   state.endpoints.clear();
   state.servers.clear();
   state.securitySchemes = {};
@@ -2887,15 +2826,15 @@ function structuredUrlHtml(value, path, key, rule) {
       first ??= id;
       labels.add(categoryById(rules, id).label);
     }
-    html += `<span class="jvp${id ? " jvp-marked" : ""}" data-part="${index++}"${concealed
+    html += `<span class="jvp${id ? " jvp-marked" : ""}" data-part="${index++}"${id ? ` style="--cat:${categoryColor(id)}"` : ""}${concealed
       ? ` data-real="${text(raw)}" data-mask="${HIDDEN_VALUE}" title="${escText(categoryById(rules, id).label)}"` : ""}>${concealed ? HIDDEN_VALUE : text(raw)}</span>`;
   }
   html += `"`;
   if (inLine) html += `</span>`;
 
   const mark = rule
-    ? ` data-cat="${escText(rule.id)}" data-category-label="${escText(categoryById(rules, rule.id).label)}" data-scope="${rule.scope}"`
-    : hidden ? ` data-cat="${escText(first)}" data-category-label="${escText([...labels].join(", "))}" data-scope="part"` : "";
+    ? ` data-cat="${escText(rule.id)}" data-category-label="${escText(categoryById(rules, rule.id).label)}" data-scope="${rule.scope}" style="--cat:${categoryColor(rule.id)}"`
+    : hidden ? ` data-cat="${escText(first)}" data-category-label="${escText([...labels].join(", "))}" data-scope="part" style="--cat:${categoryColor(first)}"` : "";
   return `<span class="jv jv-string jv-url" data-path="${escText(path)}" data-key="${escText(key)}" data-value="${escText(JSON.stringify(value))}"${mark}${hidden ? ` data-concealed="true"` : ""}>${html}</span>${hidden ? revealButtonHtml() : ""}`;
 }
 
@@ -2913,9 +2852,9 @@ function jsonTreeHtml(value, path, key, indent, fieldRules) {
     const partial = rule ? null : partMaskedUrl(value); // a URL with marked parts
     const type = value === null ? "null" : typeof value;
     const mark = rule
-      ? ` data-cat="${escText(rule.id)}" data-category-label="${escText(categoryById(state.sensitiveRules, rule.id).label)}" data-scope="${rule.scope}"`
+      ? ` data-cat="${escText(rule.id)}" data-category-label="${escText(categoryById(state.sensitiveRules, rule.id).label)}" data-scope="${rule.scope}" style="--cat:${categoryColor(rule.id)}"`
       : partial
-        ? ` data-cat="${escText(partial.id)}" data-category-label="${escText(partial.label)}" data-scope="part"`
+        ? ` data-cat="${escText(partial.id)}" data-category-label="${escText(partial.label)}" data-scope="part" style="--cat:${categoryColor(partial.id)}"`
         : "";
     const concealed = partial || (rule && rule.id !== "keep");
     const text = JSON.stringify(value);
@@ -2947,7 +2886,7 @@ function jsonTreeHtml(value, path, key, indent, fieldRules) {
 /** Marks of this endpoint (request and response) and all key marks, with export/import. */
 function renderSensitiveRulesList(endpointKey) {
   const rules = state.sensitiveRules;
-  const label = (id) => escText(categoryById(rules, id).label);
+  const label = (id) => catChipHtml(id);
   let rows = "";
 
   for (const where of BODY_KINDS) {
@@ -3044,6 +2983,120 @@ function sensitiveRulesChanged() {
   rerenderMarkedTab();
 }
 
+// ─── Category choice: one look everywhere ────────────────────────
+// A category is shown as a coloured chip, chosen with one button that opens one menu: the same
+// list as the value picker, with the same colours, and an "Add category…" at the end.
+
+/** A category as a coloured chip, in its own colour. */
+function catChipHtml(id) {
+  const category = categoryById(state.sensitiveRules, id);
+  return `<span class="cat-chip" style="--cat:${categoryColor(id)}">${escText(category ? category.label : id)}</span>`;
+}
+
+function catSelectInner(id, placeholder) {
+  return `${id ? catChipHtml(id) : `<span class="cat-placeholder">${escText(placeholder)}</span>`}<span class="cat-caret" aria-hidden="true">▾</span>`;
+}
+
+/** The button that opens the category menu; `kind` says what a choice does (see `openSelectMenu`). */
+function catSelectHtml(kind, current, placeholder, attributes = "") {
+  return `<button type="button" class="cat-select" data-cat-select="${kind}" data-current="${escAttr(current || "")}"
+    data-placeholder="${escAttr(placeholder)}" aria-haspopup="listbox" aria-expanded="false" ${attributes}>${catSelectInner(current, placeholder)}</button>`;
+}
+
+function setCatSelect(button, id) {
+  button.dataset.current = id;
+  button.innerHTML = catSelectInner(id, button.dataset.placeholder);
+}
+
+/** All categories as the list of the value picker and the menu: a colour dot, the label, optionally a marker preview. */
+function categoryListHtml(current, markerOf) {
+  return `<div class="sens-picker-list">${categoriesFor(state.sensitiveRules).map(c =>
+    `<button type="button" class="sens-cat${current === c.id ? " active" : ""}" data-cat="${c.id}" style="--cat:${categoryColor(c.id)}">
+      <span class="cat-name"><span class="cat-dot"></span>${escText(c.label)}</span>${markerOf ? `<code>${escText(String(markerOf(c.id)))}</code>` : ""}</button>`).join("")}</div>`;
+}
+
+const $catMenu = $("categoryMenu");
+/** @type {{ anchor: HTMLElement, onChoose: (id: string) => void }|null} */
+let _catMenu = null;
+
+function closeCategoryMenu() {
+  if (_catMenu) _catMenu.anchor.setAttribute("aria-expanded", "false");
+  _catMenu = null;
+  $catMenu.classList.remove("open");
+  $catMenu.innerHTML = "";
+}
+
+function openCategoryMenu(anchor, { current, onChoose }) {
+  closeSensitivePicker();
+  closeCategoryMenu();
+  _catMenu = { anchor, onChoose };
+  anchor.setAttribute("aria-expanded", "true");
+  $catMenu.innerHTML = `${categoryListHtml(current)}<button type="button" class="sens-cat" data-add-category><span class="cat-name">＋ Add category…</span></button>${categoryFormHtml("menu")}`;
+  $catMenu.classList.add("open");
+  placeCategoryMenu();
+  ($catMenu.querySelector(".sens-cat.active") || $catMenu.querySelector(".sens-cat")).focus();
+}
+
+/** Below the button, or above it when there is no room, always inside the window; again when the form opens. */
+function placeCategoryMenu() {
+  const rect = _catMenu.anchor.getBoundingClientRect();
+  const { offsetWidth: w, offsetHeight: h } = $catMenu;
+  $catMenu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - w - 8))}px`;
+  $catMenu.style.top = `${Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - h - 8))}px`;
+}
+
+$catMenu.addEventListener("click", (e) => {
+  if (!_catMenu) return;
+  if (e.target.closest("[data-add-category]")) {
+    const form = $catMenu.querySelector("[data-category-form]");
+    form.hidden = false;
+    placeCategoryMenu();
+    form.elements.categoryName.focus();
+    form.elements.categoryName.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  const option = e.target.closest("[data-cat]");
+  if (!option) return;
+  const { onChoose } = _catMenu;
+  closeCategoryMenu();
+  onChoose(option.dataset.cat);
+});
+
+$catMenu.addEventListener("submit", (e) => {
+  const form = e.target.closest("[data-category-form]");
+  if (!form || !_catMenu) return;
+  e.preventDefault();
+  const category = categoryFromForm(form);
+  if (!category) return;
+  const { onChoose } = _catMenu;
+  closeCategoryMenu();
+  onChoose(category.id);
+});
+
+/** What a choice does depends on where the button is. */
+function openSelectMenu(button) {
+  if (_catMenu?.anchor === button) { closeCategoryMenu(); return; } // a second click closes it
+  const index = Number(button.dataset.index);
+  const actions = {
+    row(id) {
+      const value = valuesView.visible[index];
+      setValueRule(state.sensitiveRules, value.text, id);
+      keepScroll(sensitiveRulesChanged);
+      showToast(`Marked this value everywhere as ${categoryById(state.sensitiveRules, id).label}`);
+    },
+    group(id) {
+      const group = groupValues(valuesView.visible, valuesView.group)[index];
+      setKeyRule(state.sensitiveRules, group.key, id);
+      keepScroll(sensitiveRulesChanged);
+      showToast(`Marked every “${group.key}” field on all endpoints as ${categoryById(state.sensitiveRules, id).label}`);
+    },
+    bulk(id) { valuesView.category = id; setCatSelect(button, id); },
+    global(id) { globalPicks.category.set(button.dataset.name, id); setCatSelect(button, id); },
+    mark(id) { setCatSelect(button, id); }
+  };
+  openCategoryMenu(button, { current: button.dataset.current || undefined, onChoose: actions[button.dataset.catSelect] });
+}
+
 function categoryFormHtml(mode) {
   return `<form class="custom-category-form" data-category-form="${mode}" hidden>
     <label>Category name
@@ -3102,7 +3155,7 @@ function partsHtml(parts, counts) {
       return `<label class="sens-part"><input type="radio" name="sensPart" value="${i}">
         ${escText(PART_LABELS[part.kind])}
         <span class="sens-part-text" data-text="${escText(part.text)}">${partBullets(part.text)}</span>
-        <span class="overview-source">×${counts.get(part.text)}${id ? ` · ${escText(categoryById(state.sensitiveRules, id).label)}` : ""}</span></label>`;
+        <span class="overview-source">×${counts.get(part.text)}</span>${id ? ` ${catChipHtml(id)}` : ""}</label>`;
     }).join("")}
   </div>`;
 }
@@ -3121,12 +3174,8 @@ function pickerChoicesHtml() {
   const markerValue = part ? part.text : isParams && typeof value === "string" ? typedParamValue(value) : value;
   const current = part ? rules.values[part.text] : ruleFor(rules, fieldRulesFor(rules, where, endpointKey), path, key, value)?.id;
 
-  let html = `<div class="sens-picker-list">`;
-  for (const c of categoriesFor(rules)) {
-    const marker = c.id === "keep" ? "real value" : typeMarker(markerValue, c.id);
-    html += `<button class="sens-cat${current === c.id ? " active" : ""}" data-cat="${c.id}">${escText(c.label)}<code>${escText(String(marker))}</code></button>`;
-  }
-  html += `</div><button class="sens-cat" data-add-category>Add category…</button>${categoryFormHtml("picker")}`;
+  let html = categoryListHtml(current, id => (id === "keep" ? "real value" : typeMarker(markerValue, id)));
+  html += `<button type="button" class="sens-cat" data-add-category><span class="cat-name">＋ Add category…</span></button>${categoryFormHtml("picker")}`;
   if (current) html += `<button class="sens-cat sens-remove" data-remove>Remove mark</button>`;
   return html;
 }
@@ -3344,6 +3393,12 @@ document.addEventListener("click", (e) => {
     }
     return;
   }
+  const catSelect = e.target.closest(".cat-select");
+  if (catSelect) {
+    openSelectMenu(catSelect);
+    return;
+  }
+  if (_catMenu && !e.target.closest("#categoryMenu")) closeCategoryMenu();
   // Hidden stars show the value on a click. A URL with some parts hidden reveals only from a hidden part,
   // so a visible part still opens the picker; a shown value opens the picker as before.
   const hidden = e.target.closest('[data-concealed="true"]');
@@ -3367,7 +3422,8 @@ function maskValue(value) {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && _sensTarget) closeSensitivePicker();
+  if (e.key === "Escape" && _catMenu) closeCategoryMenu();
+  else if (e.key === "Escape" && _sensTarget) closeSensitivePicker();
 });
 
 // ═══════════════════════════════════════════════════════════════════

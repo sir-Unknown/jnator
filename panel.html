@@ -246,7 +246,7 @@
     .overview-fields th { position: sticky; top: 0; background: var(--bg-primary); }
     .overview-note { color: var(--text-muted); font-size: 11px; line-height: 1.5; margin: 6px 0 14px; }
     .values-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 10px; color: var(--text-secondary); font-size: 11px; }
-    .values-controls select, .values-controls input[type="search"], .param-table select, .values-row-category {
+    .values-controls select, .values-controls input[type="search"] {
       color-scheme: dark; padding: 3px 6px; font-size: 11px; background: var(--bg-input);
       color: var(--text-primary); border: 1px solid var(--border); border-radius: 4px;
     }
@@ -254,7 +254,7 @@
     .values-group td { background: var(--bg-primary); font-weight: 600; }
     .values-group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .values-group-mark { font-weight: 400; }
-    .values-group-mark .values-row-category { max-width: 280px; }
+    .values-group-mark .cat-select { max-width: 300px; }
     .values-table tr.values-band td { background: rgba(108, 180, 238, 0.07); }
     .values-table tr.values-spacer td { height: 14px; padding: 0; border: 0; background: transparent; }
     /* Values tab: everything above the rows stays; only the rows scroll, below the column titles */
@@ -265,7 +265,6 @@
     .values-scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
     .values-table th { position: sticky; top: 0; z-index: 1; background: var(--bg-primary); }
     .values-table td.values-text { font-family: var(--mono); overflow-wrap: anywhere; max-width: 340px; }
-    .values-row-category { max-width: 150px; }
     .overview-source { color: var(--text-muted); font-size: 10px; }
     .overview-value pre { max-height: 160px; max-width: 420px; overflow: auto; margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px var(--mono); color: var(--text-primary); }
     .overview-pagination:not([hidden]) { display: flex; align-items: center; gap: 8px; }
@@ -515,24 +514,24 @@
     .json-tree .jv:hover { background: var(--accent-glow); outline: 1px solid var(--accent-dim); }
     .json-tree .jv-url .url-line { padding-left: 2ch; }
     .json-tree .jvp { cursor: pointer; border-radius: 2px; }
-    .json-tree .jvp:hover { background: rgba(255, 217, 61, 0.28); outline: 1px solid var(--warning); }
-    .json-tree .jvp-marked { text-decoration: underline dashed var(--warning); }
+    .json-tree .jvp:hover { background: hsl(var(--cat, 48 100% 61%) / 0.28); outline: 1px solid hsl(var(--cat, 48 100% 61%)); }
+    .json-tree .jvp-marked { text-decoration: underline dashed hsl(var(--cat, 48 100% 61%)); }
     .json-tree .jv-string { color: #49cc90; }
     .json-tree .jv-number { color: #fca130; }
     .json-tree .jv-boolean { color: #ff6b6b; }
     .json-tree .jv-null { color: var(--text-muted); }
-    .json-tree .jv[data-cat] { background: rgba(255, 217, 61, 0.12); text-decoration: underline wavy var(--warning); }
+    /* A category has one colour (--cat, set per element) wherever it appears */
+    .json-tree .jv[data-cat] { background: hsl(var(--cat, 48 100% 61%) / 0.14); text-decoration: underline wavy hsl(var(--cat, 48 100% 61%)); }
     .json-tree .jv[data-cat]::after {
       content: attr(data-category-label); margin-left: 6px; padding: 0 4px; border-radius: 3px; text-transform: uppercase;
       max-width: 180px; overflow: hidden; text-overflow: ellipsis;
       font-size: 9px; font-weight: 700; letter-spacing: 0.4px; vertical-align: 1px;
-      color: #000; background: var(--warning); text-decoration: none; display: inline-block;
+      color: #101826; background: hsl(var(--cat, 48 100% 61%)); text-decoration: none; display: inline-block;
     }
     .json-tree .jv[data-scope="key"]::after,
     .json-tree .jv[data-scope="value"]::after,
-    .json-tree .jv[data-scope="part"]::after { background: transparent; color: var(--warning); outline: 1px dashed var(--warning); }
+    .json-tree .jv[data-scope="part"]::after { background: transparent; color: hsl(var(--cat, 48 100% 61%)); outline: 1px dashed hsl(var(--cat, 48 100% 61%)); }
     .json-tree .jv[data-cat="keep"] { background: none; text-decoration: none; }
-    .json-tree .jv[data-cat="keep"]::after { background: var(--accent); }
     [data-concealed="true"] { color: var(--text-muted); cursor: pointer; }
     .header-masked, .values-hidden { cursor: pointer; }
     .values-hidden:hover, .header-masked:hover { text-decoration: underline dotted; }
@@ -564,8 +563,26 @@
       color: var(--text-primary); font-size: 11px; cursor: pointer; text-align: left;
     }
     .sens-cat code { font-family: var(--mono); font-size: 9px; color: var(--text-muted); }
-    .sens-cat:hover { background: var(--bg-hover); }
-    .sens-cat.active { border-color: var(--warning); }
+    .sens-cat:hover, .sens-cat:focus-visible { background: hsl(var(--cat, 215 12% 62%) / 0.16); outline: none; }
+    .sens-cat.active { border-color: hsl(var(--cat, 215 12% 62%)); background: hsl(var(--cat, 215 12% 62%) / 0.12); }
+    .cat-name { display: inline-flex; align-items: center; gap: 8px; }
+    /* One look for a category: a coloured dot in lists, a coloured chip where it is shown, one button to choose it */
+    .cat-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: hsl(var(--cat, 215 12% 62%)); }
+    .cat-chip {
+      display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 1px 9px 1px 7px;
+      border-radius: 999px; font: 11px/1.6 var(--sans); color: var(--text-primary);
+      background: hsl(var(--cat, 215 12% 62%) / 0.16); border: 1px solid hsl(var(--cat, 215 12% 62%) / 0.55);
+    }
+    .cat-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; background: hsl(var(--cat, 215 12% 62%)); }
+    .cat-select {
+      display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 150px; max-width: 280px;
+      padding: 2px 6px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px;
+      color: var(--text-primary); font: 11px var(--sans); cursor: pointer; text-align: left;
+    }
+    .cat-select:hover, .cat-select[aria-expanded="true"] { border-color: var(--accent); }
+    .cat-placeholder { color: var(--text-muted); }
+    .cat-caret { color: var(--text-muted); font-size: 10px; margin-left: auto; }
+    .cat-menu { z-index: 1100; width: 300px; }
     .sens-remove { margin-top: 6px; justify-content: center; color: var(--danger); border-color: var(--border); }
     .sens-parts { border-top: 1px solid var(--border); margin: 8px 0; padding-top: 8px; display: grid; gap: 4px; }
     .sens-part { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0; color: var(--text-secondary); }
@@ -800,6 +817,7 @@
 
   <!-- Sensitive field category picker -->
   <div class="sens-picker" id="sensitivePicker"></div>
+  <div class="sens-picker cat-menu" id="categoryMenu" role="listbox" aria-label="Kind of data"></div>
   <input type="file" id="sensImportFile" accept="application/json,.json" hidden>
   <input type="file" id="importFile" accept="application/json,.json" hidden>
 

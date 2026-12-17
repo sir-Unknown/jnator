@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { importKind, importProblem, harEntriesFromOriginals, ORIGINALS_GENERATOR } from "../lib/import-originals.js";
 import {
-  emptyRules, mergeRules, setFieldRule, setKeyRule, setValueRule, addCategory, exportableRules, hasExportableRules
+  emptyRules, mergeRules, setFieldRule, setKeyRule, setValueRule, addCategory, exportableRules, hasExportableRules,
+  categoriesFor, categoryColor
 } from "../lib/sensitive-categories.js";
 import { buildOriginals, buildMaskedExamples, parseRequestBody } from "../lib/masked-examples.js";
 import { normalizePath, extractBaseUrl } from "../lib/normalizer.js";
@@ -88,6 +89,25 @@ test("a marks file round-trips field marks, name marks and custom categories, an
   // importing again replaces the same marks and adds nothing new
   assert.equal(mergeRules(fresh, file), 4);
   assert.equal(fresh.categories.length, 1);
+});
+
+test("every category has its own colour, stable by id, for built-in and custom categories alike", () => {
+  const rules = emptyRules();
+  const custom = [addCategory(rules, "Internal code"), addCategory(rules, "Medical"), addCategory(rules, "Financial data")];
+  const colours = categoriesFor(rules).map(c => categoryColor(c.id));
+  for (const colour of colours) assert.match(colour, /^\d{1,3} \d{1,3}% \d{1,3}%$/);
+  assert.equal(categoryColor("name"), categoryColor("name"), "stable");
+  assert.equal(categoryColor(custom[0].id), categoryColor(custom[0].id), "stable for custom ids");
+
+  const builtIns = categoriesFor(emptyRules()).filter(c => c.id !== "keep");
+  const hues = builtIns.map(c => Number(categoryColor(c.id).split(" ")[0]));
+  assert.equal(new Set(hues).size, builtIns.length, "built-in hues are all different");
+  const sorted = [...hues].sort((a, b) => a - b);
+  for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i] - sorted[i - 1] >= 20, "and at least 20 degrees apart");
+  assert.ok(Number(categoryColor("secret").split(" ")[0]) >= 340, "secret is red");
+  assert.match(categoryColor("keep"), / 12% /, "not sensitive is a quiet grey, unlike any hue");
+  assert.notEqual(categoryColor(custom[0].id), categoryColor(custom[1].id));
+  assert.ok(Number(categoryColor("custom-x").split(" ")[0]) < 360, "custom hues stay in range");
 });
 
 test("hasExportableRules is false for nothing and for exact values alone, true for any shareable mark or category", () => {
