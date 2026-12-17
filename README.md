@@ -45,7 +45,7 @@ All exports of the visible endpoints are in the **↓ Export** menu at the top r
 - no `example` values for parameters or body fields
 - nullable fields as `type: ["string", "null"]`; `required` lists the keys present in every sample, so optional fields stand out
 - array items merged over up to 50 items per response
-- `enum` for non-personal codes only: UPPER_SNAKE_CASE strings, and short code-like strings or integers under keys ending in `type`, `status`, `state`, `kind`, `category` and similar
+- `enum` for non-personal codes only: UPPER_SNAKE_CASE strings, and short code-like strings or integers under keys ending in `type`, `status`, `state`, `kind`, `category` and similar. Long values containing digits (16+ characters) are never enums, so a random OAuth `state` or token stays out
 - objects keyed by ids, dates or names become maps (`additionalProperties`), so those keys stay out of the document
 
 **Save Masked Responses** writes `jnator-<date>.masked.json`: per endpoint and status code, the latest captured request and response with the real structure and every value replaced by its type marker. Use them as test fixtures or to share what the API returns without sharing data.
@@ -115,6 +115,8 @@ Pages (HTML) keep their content type, the body becomes `<str:N>`. A redirect rec
 **Save Original Responses** writes the requests and responses exactly as captured to `jnator-<date>.original.json`, for your own reference. It holds the same entries in the same order as the masked file (entry *i* belongs to example *i*): URL, query params, request headers and body, status, response headers, redirect target, capture time and response body. Nothing is redacted, so the file also holds passwords, tokens and cookies from the traffic. Keep it on your machine and do not share or commit it.
 
 ### Marking Sensitive Fields
+
+**Security tokens vs. public protocol parameters.** Anti-forgery tokens (`__RequestVerificationToken`, `antiForgeryToken`, `csrfmiddlewaretoken`, `authenticity_token`, plus `csrf`/`xsrf` names) are treated as secrets: `<secret>` in masked examples and listed as automatically filtered in Overview. A `RequestVerificationToken` header is masked like other credential headers. OAuth PKCE `code_challenge` is a public protocol parameter (a hash of the secret `code_verifier` for method `S256`), so it is not an automatic secret and is masked only like any other value (`<str:43>`). `code_verifier` is a secret. `code_challenge_method`, `response_type`, `client_id`, `scope` and `state` are not secrets either; mark them **Not sensitive** if you want them kept. If an app uses the `plain` method, the challenge equals the verifier: mark `code_challenge` as Secret / token.
 
 **Overview** groups observed fields by body kind and field path across retained samples, so repeated list items do not fill the screen. **Marked & automatically filtered** lists your sensitive marks and keys automatically treated as secrets in masked exports. **Potentially sensitive keys** suggests fields from generic key names (such as email, phone, name, address or identifiers); it does not inspect their values or apply marks automatically. **Mark…** opens the normal category picker, including your own categories. **Edit…** changes an existing mark. **View** opens Payload or Response for a secret object that is masked as a whole. Fields explicitly marked **keep** are not suggested again.
 

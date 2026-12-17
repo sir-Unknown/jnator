@@ -87,7 +87,7 @@ const FLAG_COLORS = [
 /** Headers considered sensitive — masked by default with a reveal toggle */
 const SENSITIVE_HEADER_NAMES = new Set([
   "authorization", "cookie", "set-cookie", "x-api-key",
-  "x-auth-token", "x-csrf-token", "x-xsrf-token", "proxy-authorization"
+  "x-auth-token", "x-csrf-token", "x-xsrf-token", "requestverificationtoken", "proxy-authorization"
 ]);
 
 /**

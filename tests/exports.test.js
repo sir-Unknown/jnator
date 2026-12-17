@@ -243,6 +243,34 @@ test("category definitions validate names, keep built-ins intact and support cat
   assert.ok(categoriesFor(only).some(category => category.label === "Only category"));
 });
 
+test("anti-forgery tokens are secrets, PKCE code_challenge is not, and random state never becomes an enum", () => {
+  const body = {
+    __RequestVerificationToken: "CfDJ8AbCdEf", antiForgeryToken: "x", csrfmiddlewaretoken: "y", authenticity_token: "z",
+    code_verifier: "verifier", code_challenge: "test_challenge_0123456789abcdefghijklmnopqr", code_challenge_method: "S256",
+    state: "0123456789abcdef0123456789abcdef", postState: "PUBLISHED", status: "in_progress", type: "PARENT",
+    nested: { __RequestVerificationToken: { value: "object token" } }
+  };
+  const endpoints = capture([{ method: "post", url: `${API}/login`, request: body, response: body }]);
+  const masked = buildMaskedExamples(endpoints).examples[0].requestBody;
+  for (const key of ["__RequestVerificationToken", "antiForgeryToken", "csrfmiddlewaretoken", "authenticity_token", "code_verifier"]) {
+    assert.equal(masked[key], "<secret>", key);
+  }
+  assert.equal(masked.nested.__RequestVerificationToken, "<secret>");
+  assert.equal(masked.code_challenge, "<str:43>");
+  assert.equal(masked.code_challenge_method, "<str:4>");
+
+  const props = inferSchema(body).properties;
+  assert.equal(props.state.enum, undefined, "random OAuth state is not an enum");
+  assert.deepEqual(props.postState.enum, ["PUBLISHED"]);
+  assert.deepEqual(props.status.enum, ["in_progress"]);
+  assert.deepEqual(props.type.enum, ["PARENT"]);
+  assert.equal(props.code_challenge.enum, undefined);
+  const schemaText = JSON.stringify(props);
+  for (const value of ["CfDJ8AbCdEf", "0123456789abcdef0123456789abcdef", "test_challenge_0123456789abcdefghijklmnopqr"]) {
+    assert.ok(!schemaText.includes(value), `schema leaked ${value}`);
+  }
+});
+
 test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes stay out", () => {
   const LOGIN = "https://login.example.test";
   const returnUrl = "/connect/authorize/callback?client_id=eu.app&redirect_uri=https%3A%2F%2Fapp.example.test%2Fcallback.html&scope=openid%20api&code_challenge=abc123";
