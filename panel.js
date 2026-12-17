@@ -28,6 +28,14 @@ import {
   valueKey, setValueRule, deleteValueRule, exportableRules, hasExportableRules, categoryColor
 } from "./lib/sensitive-categories.js";
 
+// DevTools can use a different appearance from the inspected page or the OS.
+const panels = globalThis.chrome?.devtools?.panels;
+function applyPanelTheme(theme) {
+  document.documentElement.style.colorScheme = theme === "dark" ? "dark" : "light";
+}
+if (panels?.themeName) applyPanelTheme(panels.themeName);
+panels?.setThemeChangeHandler?.(applyPanelTheme);
+
 // ═══════════════════════════════════════════════════════════════════
 // State
 // ═══════════════════════════════════════════════════════════════════
@@ -688,10 +696,10 @@ function renderHiddenServersBar() {
     </span>`;
   }
   if (hiddenPublic.endpoints > 0) {
-    html += `<span class="hidden-server-tag public-hidden" data-open-domains role="button" tabindex="0"
+    html += `<button class="hidden-server-tag public-hidden" data-open-domains
       title="Public domains and requests are hidden. Manage them under Domains in All endpoints · overview">
       public traffic: ${hiddenPublic.requests} request${hiddenPublic.requests === 1 ? "" : "s"}, ${hiddenPublic.domains} domain${hiddenPublic.domains === 1 ? "" : "s"}
-      <span class="restore-x">→</span></span>`;
+      <span class="restore-x">→</span></button>`;
   }
   $hiddenBar.innerHTML = html;
 
@@ -701,7 +709,11 @@ function renderHiddenServersBar() {
   $hiddenBar.querySelector("[data-open-domains]")?.addEventListener("click", () => {
     state.detailTab = "overview";
     showGlobalOverview();
-    $("domainsSection")?.scrollIntoView({ block: "start" });
+    const domains = $("domainsSection");
+    if (domains) {
+      domains.open = true;
+      domains.scrollIntoView({ block: "nearest" });
+    }
   });
 }
 
@@ -880,6 +892,12 @@ function renderEndpointList() {
 let overviewFields = [];
 const overviewValueStates = new Map();
 
+// Keep the user's disclosure choice when a capture or mark redraws this overview.
+function reviewSection(id, title, count, content) {
+  return `<details class="review-section" id="${id}"${$(id)?.open ? " open" : ""}>
+    <summary>${title} <span class="review-count">${count}</span></summary>${content}</details>`;
+}
+
 function renderOverview(ep, endpointKey) {
   overviewValueStates.clear();
   const review = summarizePrivacy(ep, endpointKey, state.sensitiveRules);
@@ -912,18 +930,12 @@ function renderOverview(ep, endpointKey) {
       <span>${ep.hitCount} requests observed</span>
       ${latest ? `<span>Latest status: ${escText(String(latest.responseStatus))}</span>` : ""}
     </div>
-    <div class="detail-section-title">Privacy review
-      <span class="sens-actions">
-        <button class="btn btn-sm" data-sens-action="export">↓ Export marks</button>
-        <button class="btn btn-sm" data-sens-action="import">↑ Import marks</button>
-      </span>
-    </div>
-    <div class="detail-section-title">Marked &amp; automatically filtered (${review.filtered.length})</div>
-    ${table(review.filtered, 0)}
-    <div class="detail-section-title">Potentially sensitive keys (${review.potential.length})</div>
-    <p class="overview-note">Key-name hints only. Choose Mark… to review a category; no automatic changes.</p>
-    ${table(review.potential, review.filtered.length)}
-    <p class="overview-note">Use 👁 to check a captured value; ← / → browse repeated fields. Values hide again on tab changes. Original exports remain unredacted.</p>
+    <h3 class="review-title">Fields to review <span class="review-count">${review.potential.length}</span></h3>
+    ${review.potential.length ? `<p class="overview-note">Suggested from field names. Check a value before choosing Mark…</p>
+      ${table(review.potential, review.filtered.length)}` : `<p class="overview-note">No field-name suggestions for this endpoint.</p>`}
+    ${reviewSection("endpointReviewed", "Marked &amp; automatically filtered", review.filtered.length,
+      `${table(review.filtered, 0)}<button class="btn btn-sm" data-sens-action="export">Export marks</button>
+       <button class="btn btn-sm" data-sens-action="import">Import marks</button>`)}
   </div>`;
 }
 
@@ -1366,19 +1378,22 @@ function renderGlobalOverview() {
       <td><button class="btn btn-sm" data-domain-action="${hidden ? "show" : "hide"}" data-server="${escAttr(d.base)}">${hidden ? "Show" : "Hide"}</button></td></tr>`;
   }).join("");
 
-  const attention = report.endpoints.filter(e => e.suggestions || e.automatic || e.marked).slice(0, 30)
+  const reviewEndpoints = report.endpoints.filter(e => e.suggestions || e.automatic || e.marked);
+  const attention = reviewEndpoints.slice(0, 30)
     .map(e => `<tr data-global-open="${escAttr(e.endpointKey)}" tabindex="0" role="button">
       <td><span class="method-badge ${e.endpoint.method}">${e.endpoint.method.toUpperCase()}</span> ${escText(e.endpoint.path)}
         <span class="overview-source">${escText(e.endpoint.baseUrl.replace(/^https?:\/\//, ""))}</span></td>
       <td>${e.suggestions}</td><td>${e.automatic}</td><td>${e.marked}</td></tr>`).join("");
 
   let marks = "";
+  let markCount = 0;
   // With a search, only the marks whose own text matches are listed
   const markShown = (...parts) => !q || parts.join(" ").toLowerCase().includes(q);
   for (const where of BODY_KINDS) {
     for (const [endpointKey, paths] of Object.entries(rules[where])) {
       for (const [path, id] of Object.entries(paths)) {
         if (!markShown(where, path, endpointKey, categoryById(rules, id)?.label)) continue;
+        markCount++;
         marks += `<tr><td>${where}: ${escText(path || "(root)")} <span class="overview-source">${escText(endpointKey)}</span></td>
           <td>${label(id)} — this field <button class="header-reveal" data-remove-field="${escText(path)}" data-where="${where}"
             data-endpoint="${escAttr(endpointKey)}" title="Remove mark">✕</button></td></tr>`;
@@ -1387,11 +1402,13 @@ function renderGlobalOverview() {
   }
   for (const [key, id] of Object.entries(rules.keys)) {
     if (!markShown("every", key, categoryById(rules, id)?.label)) continue;
+    markCount++;
     marks += `<tr><td>every "${escText(key)}"</td><td>${label(id)} — all endpoints
       <button class="header-reveal" data-remove-key="${escText(key)}" title="Remove mark">✕</button></td></tr>`;
   }
   for (const [text, id] of Object.entries(rules.values)) {
     if (!markShown("exact value", text, categoryById(rules, id)?.label)) continue;
+    markCount++;
     marks += `<tr><td>exact value ${concealedTextHtml(text)}</td><td>${label(id)} — everywhere
       <button class="header-reveal" data-remove-value="${escText(text)}" title="Remove mark">✕</button></td></tr>`;
   }
@@ -1409,37 +1426,29 @@ function renderGlobalOverview() {
     <div class="overview-summary">
       <span>${t.endpoints} endpoint${t.endpoints === 1 ? "" : "s"}</span><span>${t.servers} server${t.servers === 1 ? "" : "s"}</span>
       <span>${t.requests} requests</span><span>${unique} unique values</span>
-      <span>${t.fieldMarks} field mark${t.fieldMarks === 1 ? "" : "s"}</span><span>${t.nameMarks} name mark${t.nameMarks === 1 ? "" : "s"}</span>
-      <span>${t.valueMarks} exact value${t.valueMarks === 1 ? "" : "s"}</span>${t.categories ? `<span>${t.categories} custom categor${t.categories === 1 ? "y" : "ies"}</span>` : ""}
     </div>
-    <div class="detail-section-title">Potentially sensitive field names (${keyList.length})
-      <span class="sens-actions"><button class="btn btn-primary btn-sm" data-global-apply>Mark selected everywhere</button></span></div>
-    <p class="overview-note">Key-name hints across all endpoints. A mark applies to every field with that exact name; nothing is applied automatically.
-      Check the actual values in the Values tab or an endpoint's Overview.${keyList.length > globalKeys.length ? ` The first ${globalKeys.length} are shown.` : ""}</p>
-    ${keyRows ? `<div class="overview-fields"><table class="param-table">
+    <h3 class="review-title">Field names to review <span class="review-count">${keyList.length}</span></h3>
+    ${keyRows ? `<p class="overview-note">Select a suggestion to mark that field name on every endpoint.${keyList.length > globalKeys.length ? ` Showing the first ${globalKeys.length}; search to narrow the list.` : ""}</p>
+      <div class="overview-fields"><table class="param-table">
       <tr><th><input type="checkbox" data-global-all aria-label="Select all field names"></th><th>Field name</th><th>Kind of data</th><th>Where</th><th>Occurrences</th></tr>
-      ${keyRows}</table></div>` : `<p class="overview-note">None found in the captured samples.</p>`}
-    ${autoList.length ? `<div class="detail-section-title">Filtered automatically</div>
-      <p class="overview-note">${autoList.map(k =>
-        `<code>${escText(k.key)}</code> ×${k.count} (${k.endpoints} endpoint${k.endpoints === 1 ? "" : "s"})`).join(" · ")}</p>` : ""}
-    <div class="detail-section-title" id="domainsSection">Domains (${domains.length})
-      <span class="sens-actions"><label class="hide-public" title="Fonts, CDNs, analytics, support widgets, CORS preflights and static files fetched without credentials">
-        <input type="checkbox" data-hide-public${state.hidePublic ? " checked" : ""}> Hide public domains and requests</label></span></div>
-    <p class="overview-note">Public traffic is hidden by default; hidden domains and requests are left out of every list, review and export.
-      Hide a domain of your own with its button, or show a public one.</p>
+      ${keyRows}</table></div><button class="btn btn-primary btn-sm" data-global-apply>Mark selected everywhere</button>`
+      : `<p class="overview-note">No field-name suggestions in this view.</p>`}
+    ${reviewSection("domainsSection", "Domains", domains.length, `
+      <label class="hide-public"><input type="checkbox" data-hide-public${state.hidePublic ? " checked" : ""}> Hide public domains and requests</label>
+      <p class="overview-note">Hidden traffic is excluded from all reviews and exports.</p>
     ${domainTable ? `<div class="overview-fields"><table class="param-table">
       <tr><th>Domain</th><th>Requests</th><th>Endpoints</th><th>Kind</th><th>Status</th><th></th></tr>${domainTable}</table></div>`
-      : `<p class="overview-note">No domains match.</p>`}
-    <div class="detail-section-title">Endpoints</div>
-    ${attention ? `<div class="overview-fields"><table class="param-table">
+      : `<p class="overview-note">No domains match.</p>`}`)}
+    ${reviewSection("reviewEndpoints", "Endpoints with findings", reviewEndpoints.length, attention ? `<div class="overview-fields"><table class="param-table">
       <tr><th>Endpoint</th><th>Suggestions</th><th>Automatic</th><th>Marked</th></tr>${attention}</table></div>
-      <p class="overview-note">Click an endpoint to open its Overview.</p>` : `<p class="overview-note">Nothing needs attention.</p>`}
-    <div class="detail-section-title">All marks
-      <span class="sens-actions">
-        <button class="btn btn-sm" data-sens-action="export" title="Download all marks as JSON">↓ Export marks</button>
-        <button class="btn btn-sm" data-sens-action="import" title="Add marks from a JSON file">↑ Import marks</button>
-      </span></div>
-    ${marks ? `<table class="param-table">${marks}</table>` : `<p class="overview-note">No marks yet.</p>`}
+      <p class="overview-note">${reviewEndpoints.length > 30 ? "First 30 shown. " : ""}Choose an endpoint to review its fields.</p>` : `<p class="overview-note">No endpoints with findings in this view.</p>`)}
+    ${autoList.length ? reviewSection("automaticKeys", "Automatically filtered field names", autoList.length,
+      `<p class="overview-note">${autoList.map(k => `<code>${escText(k.key)}</code> ×${k.count} (${k.endpoints} endpoint${k.endpoints === 1 ? "" : "s"})`).join(" · ")}</p>`) : ""}
+    ${reviewSection("overviewMarks", "All marks", markCount, `
+      <p class="overview-note">Session: ${t.fieldMarks} field marks · ${t.nameMarks} name marks · ${t.valueMarks} exact values · ${t.categories} custom categories</p>
+      <button class="btn btn-sm" data-sens-action="export">Export marks</button>
+      <button class="btn btn-sm" data-sens-action="import">Import marks</button>
+      ${marks ? `<table class="param-table">${marks}</table>` : `<p class="overview-note">No marks in this view.</p>`}`)}
   </div>
   <div class="detail-section" data-detail-tabs="values" id="valuesTab"></div>
   <div class="detail-section" data-detail-tabs="dates" id="datesTab"></div>
@@ -3032,10 +3041,10 @@ function schemaHtml(schema, endpointKey, where) {
 function syntaxHighlight(obj, replacer = null) {
   return JSON.stringify(obj, replacer, 2)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"([^"]+)":/g, '<span style="color:#6cb4ee">"$1"</span>:')
-    .replace(/: "([^"]+)"/g, ': <span style="color:#49cc90">"$1"</span>')
-    .replace(/: (\d+)/g, ': <span style="color:#fca130">$1</span>')
-    .replace(/: (true|false)/g, ': <span style="color:#ff6b6b">$1</span>');
+    .replace(/"([^"]+)":/g, '<span style="color:var(--info)">"$1"</span>:')
+    .replace(/: "([^"]+)"/g, ': <span style="color:var(--success)">"$1"</span>')
+    .replace(/: (\d+)/g, ': <span style="color:var(--warning)">$1</span>')
+    .replace(/: (true|false)/g, ': <span style="color:var(--danger)">$1</span>');
 }
 
 // ═══════════════════════════════════════════════════════════════════
