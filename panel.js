@@ -27,7 +27,7 @@ import { importKind, importProblem, harEntriesFromOriginals } from "./lib/import
 import {
   BODY_KINDS, categoriesFor, categoryById, addCategory, childPath, itemPath, emptyRules, mergeRules, ruleFor,
   fieldRulesFor, setFieldRule, deleteFieldRule, setKeyRule, deleteKeyRule, typeMarker, annotateSchema,
-  valueKey, setValueRule, deleteValueRule, exportableRules, hasExportableRules, categoryColor
+  valueKey, setValueRule, deleteValueRule, exportableRules, hasExportableRules, categoryColor, keyDecision
 } from "./lib/sensitive-categories.js";
 
 // DevTools can use a different appearance from the inspected page or the OS.
@@ -1034,11 +1034,12 @@ function renderValuesList() {
     rows += `<tbody${folded ? ' class="values-folded"' : ""}>`;
     if (group.label) {
       const all = group.all.every(v => view.selected.has(v.text)); // the whole group, also on other pages
-      const current = group.key ? rules.keys[group.key] : undefined;
+      const current = group.key ? keyDecision(rules, group.key) : undefined;
+      const explicit = group.key ? rules.keys[group.key] : undefined;
       const groupMark = group.key
         ? `<span class="values-group-mark">${catSelectHtml("group", current, `Mark all “${group.key}” as…`,
             `data-index="${g}" title="Mark every &quot;${escAttr(group.key)}&quot; field on all endpoints" aria-label="Kind of data for every ${escAttr(group.key)} field"`)}${current
-            ? ` <button class="header-reveal" data-values-group-remove="${g}" title="Remove the mark for every ${escAttr(group.key)} field">✕</button>` : ""}</span>`
+            ? ` <button class="header-reveal" data-values-group-remove="${g}" title="${explicit ? "Remove the mark for" : "Stop masking automatically"} every ${escAttr(group.key)} field">✕</button>` : ""}</span>`
         : "";
       rows += `<tr class="values-group${band}"><td colspan="6"><div class="values-group-head"><div class="values-group-title">
         <input type="checkbox" data-values-group="${g}"${all ? " checked" : ""} aria-label="Select all values in ${escAttr(group.label)}">
@@ -1175,7 +1176,9 @@ $detail.addEventListener("click", (e) => {
     const groupRemove = e.target.closest("[data-values-group-remove]");
     if (groupRemove) {
       const group = valuesView.groups[Number(groupRemove.dataset.valuesGroupRemove)];
-      deleteKeyRule(state.sensitiveRules, group.key);
+      const rules = state.sensitiveRules;
+      if (rules.keys[group.key]) deleteKeyRule(rules, group.key);
+      else setKeyRule(rules, group.key, "keep"); // an automatic mark stops only by a decision of its own
       keepScroll(sensitiveRulesChanged);
       return;
     }
@@ -3600,11 +3603,13 @@ function pickerChoicesHtml() {
   const rules = state.sensitiveRules;
   const part = parts[selectedPartIndex()];
   const markerValue = part ? part.text : isParams && typeof value === "string" ? typedParamValue(value) : value;
-  const current = part ? rules.values[part.text] : ruleFor(rules, fieldRulesFor(rules, where, endpointKey), path, key, value)?.id;
+  const rule = part ? null : ruleFor(rules, fieldRulesFor(rules, where, endpointKey), path, key, value);
+  const current = part ? rules.values[part.text] : rule?.id;
+  const autoMarked = rule?.scope === "automatic";
 
   let html = categoryListHtml(current, id => (id === "keep" ? "real value" : typeMarker(markerValue, id)));
   html += `<button type="button" class="sens-cat" data-add-category><span class="cat-name">＋ Add category…</span></button>${categoryFormHtml("picker")}`;
-  if (current) html += `<button class="sens-cat sens-remove" data-remove>Remove mark</button>`;
+  if (current) html += `<button class="sens-cat sens-remove" data-remove>${autoMarked ? "Not sensitive: stop masking automatically" : "Remove mark"}</button>`;
   return html;
 }
 
@@ -3644,7 +3649,7 @@ function openFieldPicker({ endpointKey, path, key, where, params: isParams }, va
   $sensPicker.innerHTML = `<div class="sens-picker-title">${where}: ${escText(path || "(root)")}</div>
     <div class="sens-picker-auto">Without a mark: <code>${escText(JSON.stringify(automatic))}</code></div>
     <label class="sens-picker-scope"><input type="checkbox" id="sensScopeKey"
-      ${rule?.scope === "key" ? "checked" : ""} ${key ? "" : "disabled"}>
+      ${rule?.scope === "key" || rule?.scope === "automatic" ? "checked" : ""} ${key ? "" : "disabled"}>
       Every "${escText(key || "—")}" field on all endpoints</label>
     <label class="sens-picker-scope"><input type="checkbox" id="sensScopeValue"
       ${rule?.scope === "value" ? "checked" : ""} ${exact === null ? "disabled" : ""}>
@@ -3743,6 +3748,7 @@ $sensPicker.addEventListener("click", (e) => {
     if (part) deleteValueRule(rules, part.text);
     else if (rule?.scope === "field") deleteFieldRule(rules, where, endpointKey, path);
     else if (rule?.scope === "key") deleteKeyRule(rules, key);
+    else if (rule?.scope === "automatic") setKeyRule(rules, key, "keep"); // only a decision of its own stops it
     else if (rule?.scope === "value") deleteValueRule(rules, valueKey(value));
     sensitiveRulesChanged();
   }

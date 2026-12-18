@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { suggestCategory, hintRank, hintFor } from "../lib/key-hints.js";
+import { suggestCategory, hintRank, hintFor, automaticCategory } from "../lib/key-hints.js";
 
 test("field names suggest a category regardless of case, separators and prefixes", () => {
   const cases = {
@@ -16,6 +16,14 @@ test("field names suggest a category regardless of case, separators and prefixes
   };
   for (const [category, keys] of Object.entries(cases)) {
     for (const key of keys) assert.equal(suggestCategory(key), category, `${key} → ${category}`);
+  }
+});
+
+test("a person's name is certain from the field name, a bare name or another kind of data is not", () => {
+  for (const key of ["firstName", "last_name", "middleName", "givenName", "familyName", "surname", "fullName", "displayName",
+    "parentName", "ownerName", "Author_Name"]) assert.equal(automaticCategory(key), "name", key);
+  for (const key of ["name", "Name", "email", "phone", "birthDate", "organizationName", "title", "id", "filename", "username"]) {
+    assert.equal(automaticCategory(key), null, key);
   }
 });
 

@@ -113,7 +113,7 @@ test("masked examples replace values by type markers and keep null and empty str
   assert.equal(userExample.url, `${API}/api/users/<int>`);
   assert.deepEqual(asJson(userExample.query), { q: "<str:10>" });
   assert.deepEqual(asJson(userExample.responseBody), {
-    id: "<int>", displayName: "<str:10>", email: "<email>", password: "<secret>",
+    id: "<int>", displayName: "<str:10:name>", email: "<email>", password: "<secret>",
     ratio: "<float>", active: "<bool>", avatar: null, nickname: "",
     roles: [{ type: 3, organization: { id: "<int>", name: "<str:12>" } }],
     attendance: { "<date>": "<str:7>" }
@@ -122,6 +122,42 @@ test("masked examples replace values by type markers and keep null and empty str
   const token = doc.examples.find(f => f.path === "/oauth/token");
   assert.deepEqual(asJson(token.requestForm), { username: "<str:3>", password: "<secret>" });
   assert.equal(token.responseBody.access_token, "<secret>");
+});
+
+test("a person's name is masked without a mark, and every mark of the user wins over that", () => {
+  const people = capture([{
+    url: `${API}/api/people`, method: "post", request: { firstName: "Jan", last_name: "Jansen", name: "Example School", flag: true },
+    response: { firstName: "Jan", list: [{ parentName: "Piet" }], ownerName: { nested: "x" }, name: "Example School", note: null, displayName: null }
+  }]);
+  const body = (rules) => asJson(buildMaskedExamples(people, { rules, linkIds: false }).examples[0]);
+
+  const plain = body(emptyRules());
+  assert.deepEqual(plain.requestBody, { firstName: "<str:3:name>", last_name: "<str:6:name>", name: "<str:14>", flag: "<bool>" });
+  assert.equal(plain.responseBody.list[0].parentName, "<str:4:name>");
+  assert.equal(plain.responseBody.displayName, null, "null stays as it is");
+  assert.deepEqual(plain.responseBody.ownerName, { nested: "<str:1>" }, "an object is not masked as a whole by its name");
+  assert.equal(plain.responseBody.name, "<str:14>", "a bare name is only a suggestion");
+
+  const kept = emptyRules();
+  setKeyRule(kept, "firstName", "keep");
+  assert.equal(body(kept).requestBody.firstName, "Jan", "Not sensitive for the field name");
+  const field = emptyRules();
+  setFieldRule(field, "response", "post /api/people", "firstName", "text");
+  assert.equal(body(field).responseBody.firstName, "<str:3:text>", "a field mark replaces the automatic category");
+  assert.equal(body(field).requestBody.firstName, "<str:3:name>", "and only for that field");
+  const exact = emptyRules();
+  setValueRule(exact, "Jan", "keep");
+  assert.equal(body(exact).requestBody.firstName, "Jan", "a kept exact value is shown");
+
+  const spec = generateSpec({ endpoints: people, servers: { [API]: 1 }, securitySchemes: {}, rules: emptyRules() });
+  const schema = spec.paths["/api/people"].post.responses["200"].content["application/json"].schema;
+  assert.equal(schema.properties.firstName["x-sensitive"], "name");
+  assert.equal(schema.properties.list.items.properties.parentName["x-sensitive"], "name");
+  assert.equal(schema.properties.ownerName["x-sensitive"], undefined, "not on an object");
+  assert.equal(schema.properties.name["x-sensitive"], undefined);
+  const withKeep = generateSpec({ endpoints: people, servers: { [API]: 1 }, securitySchemes: {}, rules: kept });
+  assert.equal(withKeep.paths["/api/people"].post.responses["200"].content["application/json"].schema.properties.firstName["x-sensitive"], undefined);
+  assert.equal(Object.keys(emptyRules().keys).length, 0, "an automatic mark is never stored, so it is not in an exported marks file");
 });
 
 test("marks append the category, keep real values, and apply to request and response bodies", () => {

@@ -19,12 +19,12 @@ test("overview groups repeated field paths and separates hints from applied and 
     auth: { name: "Never suggest inside automatically filtered objects" }, safeCounter: 5
   })] };
   const report = summarizePrivacy(endpoint, endpointKey, rules);
-  assert.deepEqual(report.filtered.map(row => [row.path, row.categoryId, row.marker]), [
-    ["recordId", custom.id, `<int:${custom.id}>`], ["password", "secret", "<secret>"], ["auth", "secret", "<secret>"]
+  assert.deepEqual(report.filtered.map(row => [row.path, row.categoryId, row.marker, row.source]), [
+    ["people[].full_name", "name", "<str:8:name>", "automatic"],
+    ["recordId", custom.id, `<int:${custom.id}>`, "marked"], ["password", "secret", "<secret>", "automatic"],
+    ["auth", "secret", "<secret>", "automatic"]
   ]);
-  assert.deepEqual(report.potential.map(row => [row.path, row.categoryId, row.count]), [
-    ["people[].full_name", "name", 1000], ["phone", "phone", 1]
-  ]);
+  assert.deepEqual(report.potential.map(row => [row.path, row.categoryId, row.count]), [["phone", "phone", 1]]);
   assert.equal(report.filtered.find(row => row.path === "auth").editable, false);
   assert.equal(report.filtered.find(row => row.path === "auth").sample, null);
   assert.equal(JSON.stringify(rules), before, "suggestions must not apply rules");
@@ -116,9 +116,10 @@ test("overview updates when a response arrives and handles empty and primitive r
   const endpoint = { snapshots: [pending] };
   assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules), { filtered: [], potential: [] });
   pending.responseBody = JSON.stringify({ email_address: "private@example.test", displayName: "", unrelated: 5 });
-  assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules).potential.map(row => row.path), ["email_address", "displayName"]);
+  assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules).potential.map(row => row.path), ["email_address"]);
+  assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules).filtered.map(row => [row.path, row.source]), [["displayName", "automatic"]]);
   setFieldRule(rules, "response", endpointKey, "email_address", "email");
-  assert.equal(summarizePrivacy(endpoint, endpointKey, rules).filtered[0].marker, "<email>");
+  assert.equal(summarizePrivacy(endpoint, endpointKey, rules).filtered.find(row => row.path === "email_address").marker, "<email>");
   const primitive = { snapshots: [snapshot("private")] };
   setFieldRule(rules, "response", endpointKey, "", "text");
   assert.equal(summarizePrivacy(primitive, endpointKey, rules).filtered[0].marker, "<str:7:text>");
