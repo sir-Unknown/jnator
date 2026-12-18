@@ -8,7 +8,8 @@ test("field names suggest a category regardless of case, separators and prefixes
     phone: ["phone", "phoneNumber", "mobile_number", "telephone", "Fax", "tel", "msisdn"],
     username: ["username", "user_name", "loginName", "accountName", "screenName", "nickname", "login"],
     birthdate: ["birthDate", "date_of_birth", "dob", "birthday"],
-    address: ["address", "street", "postcode", "postalCode", "zip-code", "city", "latitude", "ip", "houseNumber"],
+    address: ["address", "street", "postcode", "postalCode", "zip-code", "city", "latitude", "houseNumber"],
+    ip: ["ip", "IP", "ipAddress", "ip_address", "IPv4", "ipv6Address", "clientIp", "remote_ip", "X-Forwarded-Ip", "lastIpAddress", "ClientIPAddress"],
     name: ["name", "firstName", "last_name", "displayName", "fullName", "surname", "ownerName", "parent_name", "authorName"],
     organization: ["organization", "companyName", "department", "team", "employer"],
     id: ["id", "userId", "person_id", "customerId", "bsn", "ssn", "nationalId"],
@@ -22,23 +23,26 @@ test("field names suggest a category regardless of case, separators and prefixes
 test("a person's name is certain from the field name, a bare name or another kind of data is not", () => {
   for (const key of ["firstName", "last_name", "middleName", "givenName", "familyName", "surname", "fullName", "displayName",
     "parentName", "ownerName", "Author_Name"]) assert.equal(automaticCategory(key), "name", key);
-  for (const key of ["name", "Name", "organizationName", "title", "id", "filename", "username"]) {
+  for (const key of ["name", "Name", "organizationName", "title", "id", "filename", "login", "handle", "alias"]) {
     assert.equal(automaticCategory(key), null, key);
   }
 });
 
-test("email, phone, postal address and date of birth are certain from the field name; a city or a location is not", () => {
+test("username, email, phone, postal address, coordinates, IP address and date of birth are certain from the field name; a city or a location is not", () => {
   const certain = {
+    username: ["username", "user_name", "loginName", "accountName", "screenName", "nickname", "userHandle"],
+    ip: ["ip", "ipAddress", "ip_address", "clientIp", "remote_ip", "lastIpAddress", "ipv4"],
     email: ["email", "Email", "e_mail", "workEmail", "emailAddress", "mail"],
     phone: ["phone", "phoneNumber", "mobile", "telephone", "fax", "tel"],
-    address: ["address", "street", "streetAddress", "houseNumber", "postcode", "postalCode", "zip_code", "homeAddress"],
+    address: ["address", "street", "streetAddress", "houseNumber", "postcode", "postalCode", "zip_code", "homeAddress",
+      "latitude", "longitude", "lat", "lng", "lon"],
     birthdate: ["birthDate", "birthday", "birth_month", "birthYear", "dateOfBirth", "dob", "geboortedatum"]
   };
   for (const [category, keys] of Object.entries(certain)) {
     for (const key of keys) assert.equal(automaticCategory(key), category, key);
   }
-  for (const key of ["city", "location", "latitude", "longitude", "country", "placeOfBirth", "birthPlace", "organization", "company",
-    "url", "title", "status", "created_at", "ip", "login"]) {
+  for (const key of ["city", "location", "country", "placeOfBirth", "birthPlace", "mac", "organization", "company",
+    "url", "title", "status", "created_at", "login", "zip", "ship", "relationship", "recipient", "tip", "grip", "script"]) {
     assert.equal(automaticCategory(key), null, key);
   }
 });

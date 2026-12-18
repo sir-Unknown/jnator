@@ -120,7 +120,7 @@ test("masked examples replace values by type markers and keep null and empty str
   });
 
   const token = doc.examples.find(f => f.path === "/oauth/token");
-  assert.deepEqual(asJson(token.requestForm), { username: "<str:3>", password: "<secret>" });
+  assert.deepEqual(asJson(token.requestForm), { username: "<str:3:username>", password: "<secret>" });
   assert.equal(token.responseBody.access_token, "<secret>");
 });
 
@@ -165,7 +165,9 @@ test("email, phone, postal address and date of birth are masked by field name, a
     url: `${API}/api/contacts?email=jan%40sample.example&postcode=1234%20AB&city=Utrecht`,
     response: {
       email: "jan@sample.example", mobile: "0612345678", phone: null, street: "Main Street 1", postalCode: "1234 AB",
-      birthDate: "1990-05-17", birthYear: 1990, address: { city: "Utrecht", street: "Side Road" }, isMobile: true, city: "Utrecht"
+      birthDate: "1990-05-17", birthYear: 1990, address: { city: "Utrecht", street: "Side Road" }, isMobile: true, city: "Utrecht",
+      ipAddress: "192.168.1.20", clientIp: "2001:db8::1", userName: "jan", accountName: "jan.j", login: "jan", zip: "1234",
+      latitude: 52.0907, longitude: "5.1214"
     }
   }]);
   const example = (rules) => asJson(buildMaskedExamples(endpoints, { rules, linkIds: false }).examples[0]);
@@ -174,7 +176,8 @@ test("email, phone, postal address and date of birth are masked by field name, a
   assert.deepEqual(plain.responseBody, {
     email: "<email>", mobile: "<str:10:phone>", phone: null, street: "<str:13:address>", postalCode: "<str:7:address>",
     birthDate: "<date:birthdate>", birthYear: "<int:birthdate>", address: { city: "<str:7>", street: "<str:9:address>" },
-    isMobile: "<bool>", city: "<str:7>"
+    isMobile: "<bool>", city: "<str:7>", ipAddress: "<ipv4:ip>", clientIp: "<ipv6:ip>", userName: "<str:3:username>",
+    accountName: "<str:5:username>", login: "<str:3>", zip: "<str:4>", latitude: "<float:address>", longitude: "<str:6:address>"
   });
   assert.deepEqual(plain.query, { email: "<email>", postcode: "<str:7:address>", city: "<str:7>" });
 
@@ -190,8 +193,8 @@ test("email, phone, postal address and date of birth are masked by field name, a
   const spec = generateSpec({ endpoints, servers: { [API]: 1 }, securitySchemes: {}, rules: emptyRules() });
   const op = spec.paths["/api/contacts"].get;
   const props = op.responses["200"].content["application/json"].schema.properties;
-  assert.deepEqual(["email", "mobile", "street", "postalCode", "birthDate", "city"].map(key => props[key]["x-sensitive"]),
-    ["email", "phone", "address", "address", "birthdate", undefined]);
+  assert.deepEqual(["email", "mobile", "street", "postalCode", "birthDate", "city", "ipAddress", "userName", "longitude", "login"].map(key => props[key]["x-sensitive"]),
+    ["email", "phone", "address", "address", "birthdate", undefined, "ip", "username", "address", undefined]);
   assert.equal(props.address["x-sensitive"], undefined, "the object itself is not marked, its fields are");
   assert.deepEqual(op.parameters.map(p => [p.name, p["x-sensitive"]]), [["email", "email"], ["postcode", "address"], ["city", undefined]]);
 });
@@ -524,7 +527,7 @@ test("login flow: pages and redirects are captured, ReturnUrl is expanded, codes
   assert.equal(loginPage.responseContentType, "text/html; charset=utf-8");
   assert.equal(loginPage.responseBody, "<str:18>");
 
-  assert.deepEqual(asJson(loginPost.requestForm), { Username: "<str:3>", Password: "<secret>", ReturnUrl: expandedReturnUrl });
+  assert.deepEqual(asJson(loginPost.requestForm), { Username: "<str:3:username>", Password: "<secret>", ReturnUrl: expandedReturnUrl });
   assert.equal(loginPost.redirect.url, `${LOGIN}/connect/authorize/callback`);
   assert.equal(loginPost.redirect.query.client_id, "eu.app");
 
