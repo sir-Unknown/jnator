@@ -160,6 +160,42 @@ test("a person's name is masked without a mark, and every mark of the user wins 
   assert.equal(Object.keys(emptyRules().keys).length, 0, "an automatic mark is never stored, so it is not in an exported marks file");
 });
 
+test("email, phone, postal address and date of birth are masked by field name, and Not sensitive shows them", () => {
+  const endpoints = capture([{
+    url: `${API}/api/contacts?email=jan%40sample.example&postcode=1234%20AB&city=Utrecht`,
+    response: {
+      email: "jan@sample.example", mobile: "0612345678", phone: null, street: "Main Street 1", postalCode: "1234 AB",
+      birthDate: "1990-05-17", birthYear: 1990, address: { city: "Utrecht", street: "Side Road" }, isMobile: true, city: "Utrecht"
+    }
+  }]);
+  const example = (rules) => asJson(buildMaskedExamples(endpoints, { rules, linkIds: false }).examples[0]);
+
+  const plain = example(emptyRules());
+  assert.deepEqual(plain.responseBody, {
+    email: "<email>", mobile: "<str:10:phone>", phone: null, street: "<str:13:address>", postalCode: "<str:7:address>",
+    birthDate: "<date:birthdate>", birthYear: "<int:birthdate>", address: { city: "<str:7>", street: "<str:9:address>" },
+    isMobile: "<bool>", city: "<str:7>"
+  });
+  assert.deepEqual(plain.query, { email: "<email>", postcode: "<str:7:address>", city: "<str:7>" });
+
+  const rules = emptyRules();
+  setKeyRule(rules, "birthYear", "keep");
+  setKeyRule(rules, "street", "keep");
+  const shown = example(rules).responseBody;
+  assert.equal(shown.birthYear, 1990);
+  assert.equal(shown.street, "Main Street 1");
+  assert.equal(shown.address.street, "Side Road", "Not sensitive applies to every field with that name");
+  assert.equal(shown.postalCode, "<str:7:address>", "and only to that name");
+
+  const spec = generateSpec({ endpoints, servers: { [API]: 1 }, securitySchemes: {}, rules: emptyRules() });
+  const op = spec.paths["/api/contacts"].get;
+  const props = op.responses["200"].content["application/json"].schema.properties;
+  assert.deepEqual(["email", "mobile", "street", "postalCode", "birthDate", "city"].map(key => props[key]["x-sensitive"]),
+    ["email", "phone", "address", "address", "birthdate", undefined]);
+  assert.equal(props.address["x-sensitive"], undefined, "the object itself is not marked, its fields are");
+  assert.deepEqual(op.parameters.map(p => [p.name, p["x-sensitive"]]), [["email", "email"], ["postcode", "address"], ["city", undefined]]);
+});
+
 test("marks append the category, keep real values, and apply to request and response bodies", () => {
   const rules = emptyRules();
   setFieldRule(rules, "response", "get /api/users/{userId}", "displayName", "name");
@@ -389,7 +425,7 @@ test("absolute URLs keep their structure readable: static parts stay, data is ma
   const body = options => buildMaskedExamples(endpoints, { linkIds: false, ...options }).examples[0].responseBody;
   assert.deepEqual(asJson(body({ rules })), {
     avatar: "https://<str:4>:<secret>@cdn.example.test:8443/files/<uuid>/photo.png?size=<int>&sig=<str:16>&flag&email=<email>&access_token=<secret>#<str:4>",
-    path: "<str:12>", mail: "<str:25>", text: "<str:34>", empty: "https://"
+    path: "<str:12>", mail: "<str:25:email>", text: "<str:34>", empty: "https://"
   });
   assert.equal(body({ urlStructure: false }).avatar, `<str:${url.length}>`);
   assert.ok(body({ rules, linkIds: true }).avatar.includes("/files/<uuid#1>/"));

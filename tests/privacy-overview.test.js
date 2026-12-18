@@ -21,10 +21,10 @@ test("overview groups repeated field paths and separates hints from applied and 
   const report = summarizePrivacy(endpoint, endpointKey, rules);
   assert.deepEqual(report.filtered.map(row => [row.path, row.categoryId, row.marker, row.source]), [
     ["people[].full_name", "name", "<str:8:name>", "automatic"],
-    ["recordId", custom.id, `<int:${custom.id}>`, "marked"], ["password", "secret", "<secret>", "automatic"],
-    ["auth", "secret", "<secret>", "automatic"]
+    ["recordId", custom.id, `<int:${custom.id}>`, "marked"], ["phone", "phone", null, "automatic"],
+    ["password", "secret", "<secret>", "automatic"], ["auth", "secret", "<secret>", "automatic"]
   ]);
-  assert.deepEqual(report.potential.map(row => [row.path, row.categoryId, row.count]), [["phone", "phone", 1]]);
+  assert.deepEqual(report.potential, [], "nothing is left to suggest here");
   assert.equal(report.filtered.find(row => row.path === "auth").editable, false);
   assert.equal(report.filtered.find(row => row.path === "auth").sample, null);
   assert.equal(JSON.stringify(rules), before, "suggestions must not apply rules");
@@ -39,8 +39,8 @@ test("overview includes form and nested query fields and uses parameter type mar
     body: "phone=123456&password=private", responseBody: "<html>not JSON</html>"
   }] };
   const report = summarizePrivacy(endpoint, endpointKey, rules);
-  assert.ok(report.potential.some(row => row.where === "request" && row.path === "phone" && row.params && row.marker === "<int>"));
-  assert.ok(report.potential.some(row => row.where === "query" && row.path === "ReturnUrl.query.email" && row.categoryId === "email"));
+  assert.ok(report.filtered.some(row => row.where === "request" && row.path === "phone" && row.params && row.marker === "<int:phone>" && row.source === "automatic"));
+  assert.ok(report.filtered.some(row => row.where === "query" && row.path === "ReturnUrl.query.email" && row.categoryId === "email" && row.source === "automatic"));
   assert.ok(report.filtered.some(row => row.where === "query" && row.path === "ReturnUrl.query.accountId" && row.marker === "<int:id>"));
   assert.ok(report.filtered.some(row => row.where === "request" && row.path === "password" && row.source === "automatic"));
 });
@@ -59,7 +59,7 @@ test("URL keys are not suggestions, while deliberate URL marks and nested query 
   });
   const report = summarizePrivacy(endpoint, endpointKey, rules);
   assert.ok(report.filtered.some(row => row.path === "ReturnUrl.query.token" && row.categoryId === "secret"));
-  assert.ok(report.potential.some(row => row.path === "ReturnUrl.query.email"));
+  assert.ok(report.filtered.some(row => row.path === "ReturnUrl.query.email" && row.source === "automatic"));
   assert.ok(!report.potential.some(row => row.path.endsWith(".url")));
 });
 
@@ -116,10 +116,12 @@ test("overview updates when a response arrives and handles empty and primitive r
   const endpoint = { snapshots: [pending] };
   assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules), { filtered: [], potential: [] });
   pending.responseBody = JSON.stringify({ email_address: "private@example.test", displayName: "", unrelated: 5 });
-  assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules).potential.map(row => row.path), ["email_address"]);
-  assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules).filtered.map(row => [row.path, row.source]), [["displayName", "automatic"]]);
-  setFieldRule(rules, "response", endpointKey, "email_address", "email");
-  assert.equal(summarizePrivacy(endpoint, endpointKey, rules).filtered.find(row => row.path === "email_address").marker, "<email>");
+  assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules).potential, [], "an email and a name need no suggestion");
+  assert.deepEqual(summarizePrivacy(endpoint, endpointKey, rules).filtered.map(row => [row.path, row.source]),
+    [["email_address", "automatic"], ["displayName", "automatic"]]);
+  setFieldRule(rules, "response", endpointKey, "email_address", "text");
+  const marked = summarizePrivacy(endpoint, endpointKey, rules).filtered.find(row => row.path === "email_address");
+  assert.deepEqual([marked.marker, marked.source], ["<email:text>", "marked"], "a mark of the user replaces the automatic one");
   const primitive = { snapshots: [snapshot("private")] };
   setFieldRule(rules, "response", endpointKey, "", "text");
   assert.equal(summarizePrivacy(primitive, endpointKey, rules).filtered[0].marker, "<str:7:text>");

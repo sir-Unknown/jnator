@@ -78,6 +78,16 @@ test("secrets by name, data keys and nameless values are not reviewed as date fi
   assert.deepEqual(list.map(field => field.key), ["list", "visible"], "an array under a name belongs to that name");
 });
 
+test("a date of birth counts as decided without a mark, and a decision of the user replaces it", () => {
+  const all = endpoints(["get /a", snapshot({ birthDate: "1990-05-17", dob: "17-05-1990", createdAt: "2024-01-01" })]);
+  const decisions = (rules) => Object.fromEntries(collectDateFields(all, rules).fields.map(f => [f.key, f.decision]));
+  assert.deepEqual(decisions(emptyRules()), { birthDate: "birthdate", dob: "birthdate", createdAt: undefined });
+  const rules = emptyRules();
+  setKeyRule(rules, "dob", "keep");
+  setKeyRule(rules, "birthDate", "text");
+  assert.deepEqual(decisions(rules), { birthDate: "text", dob: "keep", createdAt: undefined });
+});
+
 test("the decision of each field name is its key mark; scope can be one endpoint", () => {
   const rules = emptyRules();
   setKeyRule(rules, "birthDate", "birthdate");

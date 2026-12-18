@@ -19,11 +19,13 @@ const endpoints = () => new Map([
 test("keys are aggregated across endpoints and endpoints are ranked by what needs attention", () => {
   const report = summarizeAll(endpoints(), emptyRules());
   assert.deepEqual(report.keys.map(k => [k.key, k.categoryId, k.endpoints, k.count]), [
-    ["email", "email", 2, 3], ["name", "name", 1, 1], ["phone", "phone", 1, 1]
+    ["name", "name", 1, 1]
   ]);
-  assert.deepEqual(report.automaticKeys.map(k => [k.key, k.endpoints]), [["password", 1]]);
+  assert.deepEqual(report.automaticKeys.map(k => [k.key, k.categoryId, k.endpoints, k.count]), [
+    ["email", "email", 2, 3], ["password", "secret", 1, 1], ["phone", "phone", 1, 1]
+  ]);
   assert.deepEqual(report.endpoints.map(e => [e.endpoint.path, e.suggestions, e.automatic, e.marked]), [
-    ["/a", 2, 1, 0], ["/b", 2, 0, 0], ["/c", 0, 0, 0]
+    ["/a", 1, 2, 0], ["/b", 0, 2, 0], ["/c", 0, 0, 0]
   ]);
   assert.deepEqual(report.totals, { endpoints: 3, servers: 2, requests: 5, fieldMarks: 0, nameMarks: 0, valueMarks: 0, categories: 0 });
 });

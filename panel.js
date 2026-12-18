@@ -1286,7 +1286,7 @@ function renderDatesList() {
         <button class="btn btn-sm date-choice" data-dates-set="${i}" data-choice="sensitive" aria-pressed="${sensitive}">Sensitive</button>
         <button class="btn btn-sm date-choice" data-dates-set="${i}" data-choice="keep" aria-pressed="${f.decision === "keep"}">Not sensitive</button>
         ${catSelectHtml("datekey", sensitive ? f.decision : "", "Kind of data…", `data-index="${i}" aria-label="Kind of data for every ${escAttr(f.key)} field"`)}
-        ${f.decision ? `<button class="header-reveal" data-dates-remove="${i}" title="Remove the decision for every ${escAttr(f.key)} field" aria-label="Remove the decision for ${escAttr(f.key)}">✕</button>` : ""}
+        ${f.decision ? `<button class="header-reveal" data-dates-remove="${i}" title="${rules.keys[f.key] ? "Remove the decision for" : "Stop masking automatically"} every ${escAttr(f.key)} field" aria-label="${rules.keys[f.key] ? "Remove the decision for" : "Stop masking automatically"} ${escAttr(f.key)}">✕</button>` : ""}
       </div></td></tr>`;
   });
   if (tier !== null) rows += spacer;
@@ -1341,7 +1341,9 @@ $detail.addEventListener("click", (e) => {
   }
   const remove = e.target.closest("[data-dates-remove]");
   if (remove) {
-    deleteKeyRule(rules, datesView.fields[Number(remove.dataset.datesRemove)].key);
+    const field = datesView.fields[Number(remove.dataset.datesRemove)];
+    if (rules.keys[field.key]) deleteKeyRule(rules, field.key);
+    else setKeyRule(rules, field.key, "keep"); // an automatic mark stops only by a decision of its own
     keepScroll(sensitiveRulesChanged, "datesList");
   }
 });

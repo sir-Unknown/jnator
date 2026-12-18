@@ -22,7 +22,23 @@ test("field names suggest a category regardless of case, separators and prefixes
 test("a person's name is certain from the field name, a bare name or another kind of data is not", () => {
   for (const key of ["firstName", "last_name", "middleName", "givenName", "familyName", "surname", "fullName", "displayName",
     "parentName", "ownerName", "Author_Name"]) assert.equal(automaticCategory(key), "name", key);
-  for (const key of ["name", "Name", "email", "phone", "birthDate", "organizationName", "title", "id", "filename", "username"]) {
+  for (const key of ["name", "Name", "organizationName", "title", "id", "filename", "username"]) {
+    assert.equal(automaticCategory(key), null, key);
+  }
+});
+
+test("email, phone, postal address and date of birth are certain from the field name; a city or a location is not", () => {
+  const certain = {
+    email: ["email", "Email", "e_mail", "workEmail", "emailAddress", "mail"],
+    phone: ["phone", "phoneNumber", "mobile", "telephone", "fax", "tel"],
+    address: ["address", "street", "streetAddress", "houseNumber", "postcode", "postalCode", "zip_code", "homeAddress"],
+    birthdate: ["birthDate", "birthday", "birth_month", "birthYear", "dateOfBirth", "dob", "geboortedatum"]
+  };
+  for (const [category, keys] of Object.entries(certain)) {
+    for (const key of keys) assert.equal(automaticCategory(key), category, key);
+  }
+  for (const key of ["city", "location", "latitude", "longitude", "country", "placeOfBirth", "birthPlace", "organization", "company",
+    "url", "title", "status", "created_at", "ip", "login"]) {
     assert.equal(automaticCategory(key), null, key);
   }
 });
